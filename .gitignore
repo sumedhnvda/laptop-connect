@@ -1,0 +1,14 @@
+node_modules/
+dist/
+bin/
+.artifacts/
+*.log
+connector/phone/web/
+
+*.apk
+*.idsig
+*.jks
+
+*.tar.gz
+.env*
+*.keystore
