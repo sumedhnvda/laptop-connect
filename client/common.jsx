@@ -145,7 +145,7 @@ export function Brand() {
   return (
     <div className="brand">
       <img src="/mark.svg" alt="" />
-      Laptop Connect
+      Foldway
     </div>
   )
 }

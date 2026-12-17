@@ -8,24 +8,24 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { start } from './server.mjs'
 import { library } from './files.mjs'
 
-const usage = `Laptop Connect · Linux server
-  laptop-connect-cli serve --folder DIR [--folder DIR...] [--name NAME] [--browser]
-  laptop-connect-cli enable --folder DIR [--folder DIR...] [--name NAME] [--browser]
-  laptop-connect-cli disable
-  laptop-connect-cli login
-  laptop-connect-cli status
-  laptop-connect-cli approve CODE [--uploads]
-  laptop-connect-cli deny CODE
-  laptop-connect-cli uploads DEVICE on|off
-  laptop-connect-cli manage DEVICE on|off
-  laptop-connect-cli revoke DEVICE
-  laptop-connect-cli inbox
-  laptop-connect-cli send DEVICE FILE
-  laptop-connect-cli trash
-  laptop-connect-cli restore ENTRY
-  laptop-connect-cli purge ENTRY --permanent
-  laptop-connect-cli start
-  laptop-connect-cli stop
+const usage = `Foldway · Linux server
+  foldway-cli serve --folder DIR [--folder DIR...] [--name NAME] [--browser]
+  foldway-cli enable --folder DIR [--folder DIR...] [--name NAME] [--browser]
+  foldway-cli disable
+  foldway-cli login
+  foldway-cli status
+  foldway-cli approve CODE [--uploads]
+  foldway-cli deny CODE
+  foldway-cli uploads DEVICE on|off
+  foldway-cli manage DEVICE on|off
+  foldway-cli revoke DEVICE
+  foldway-cli inbox
+  foldway-cli send DEVICE FILE
+  foldway-cli trash
+  foldway-cli restore ENTRY
+  foldway-cli purge ENTRY --permanent
+  foldway-cli start
+  foldway-cli stop
 
 Serve runs in the foreground. Enable installs a systemd user service.
 Open the login link privately. Select the server on the phone, compare
@@ -49,7 +49,7 @@ const runFile = desktop
 const configFile = path.join(dir, 'config.json')
 const clean = (s) => String(s).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
 const requireThat = (ok, msg) => {
-  if (!ok) throw Error(msg || 'Invalid arguments. Run laptop-connect-cli help.')
+  if (!ok) throw Error(msg || 'Invalid arguments. Run foldway-cli help.')
 }
 const unit = 'laptop-connect-cli.service'
 const unitDir = path.join(homedir(), '.config/systemd/user')
@@ -110,7 +110,7 @@ async function connect() {
 function status(s) {
   console.log([clean(s.host), s.phase, s.mode === 'app' ? 'Android' : 'Browser'].join(' · '))
   if (s.message) console.log(clean(s.message))
-  if (s.login || s.permission) console.log('Run laptop-connect-cli login in a private terminal.')
+  if (s.login || s.permission) console.log('Run foldway-cli login in a private terminal.')
   for (const root of s.roots) console.log('Sharing  ' + clean(root))
   if (s.detail) console.log('Network name  ' + clean(s.detail))
   for (const d of s.devices)
@@ -128,7 +128,7 @@ function status(s) {
         clean(s.approval.label || 'your phone') +
         '  ' +
         s.approval.code +
-        '\nIf it matches, run laptop-connect-cli approve ' +
+        '\nIf it matches, run foldway-cli approve ' +
         s.approval.code,
     )
 }
@@ -145,7 +145,7 @@ async function serve(config) {
     } catch (error) {
       stale = error.code === 'ESRCH'
     }
-    requireThat(stale, 'A server is already running. Use laptop-connect-cli status.')
+    requireThat(stale, 'A server is already running. Use foldway-cli status.')
     await fs.unlink(lock)
     await fs.writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
   }
@@ -166,7 +166,7 @@ async function serve(config) {
     await fs.writeFile(runFile, server.url, { mode: 0o600 })
     process.once('SIGTERM', stop)
     process.once('SIGINT', stop)
-    console.log('Server started. Use laptop-connect-cli status in another terminal.')
+    console.log('Server started. Use foldway-cli status in another terminal.')
     while (!closing) {
       const current = JSON.stringify([
         state.phase,
@@ -184,7 +184,7 @@ async function serve(config) {
           status(state)
           if (state.login || state.permission) console.log(state.login || state.permission)
           if (state.address) console.log(state.address)
-        } else console.log('Private connection ' + state.phase + '. Use laptop-connect-cli login or status.')
+        } else console.log('Private connection ' + state.phase + '. Use foldway-cli login or status.')
       }
       await sleep(1200)
       if (!closing) state = await control()
@@ -217,12 +217,14 @@ async function main() {
       s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', '$$$$') +
       '"'
     await fs.mkdir(unitDir, { recursive: true })
-    await fs.writeFile(configFile, JSON.stringify(config), { mode: 0o600 })
+    const cfgTmp = configFile + '.' + process.pid + '.tmp'
+    await fs.writeFile(cfgTmp, JSON.stringify(config), { mode: 0o600 })
+    await fs.rename(cfgTmp, configFile)
     await fs.writeFile(
       path.join(unitDir, unit),
       [
         '[Unit]',
-        'Description=Laptop Connect private server',
+        'Description=Foldway private server',
         '[Service]',
         'ExecStart=' + quote(process.execPath) + ' ' + quote(fileURLToPath(import.meta.url)) + ' daemon',
         'NoNewPrivileges=true',
@@ -237,7 +239,7 @@ async function main() {
     system('daemon-reload')
     system('enable', unit)
     system('restart', unit)
-    return console.log('Enabled for your user. Run laptop-connect-cli login to sign in.')
+    return console.log('Enabled for your user. Run foldway-cli login to sign in.')
   }
   const control = await connect()
   let state = await control()

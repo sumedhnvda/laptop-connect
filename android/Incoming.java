@@ -70,7 +70,7 @@ final class Incoming {
     }
 
     Incoming(Activity a, WebView w, String origin, String cookie) {
-        this.activity=a; this.web=w;
+        this.activity=a; this.web=w; 
     }
 
     @JavascriptInterface public String model() { return Build.MODEL; }
@@ -145,7 +145,7 @@ final class Incoming {
                 }
                 emit("lc-incoming",new JSONObject());
             },"incoming-files").start();
-        } catch (RuntimeException e) { notice("Couldn’t read this share. Choose the files in Laptop Connect."); }
+        } catch (RuntimeException e) { notice("Couldn’t read this share. Choose the files in Foldway."); }
     }
 
     @JavascriptInterface public String items() {

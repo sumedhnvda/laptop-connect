@@ -1,0 +1,538 @@
+/* Desktop controls use independent colors and sizing so phone screens stay unchanged. */
+:root:has(.desk) {
+  --wash: #f4f6fa;
+  --ink: #151e30;
+  --line: #dfe5ed;
+  --white: #fff;
+  --sub: #eef2f7;
+  --muted: #5d697e;
+  --accent: #006e58;
+  --mint: #dcf6ec;
+  --danger: #b83839;
+  --button: #06795d;
+  --buttonInk: white;
+  --meter: #08a882;
+  --shadow: 0 3px 6px #26345104, 0 1px 2px #27384d05;
+  color: var(--ink);
+  background: var(--wash);
+}
+@media (prefers-color-scheme: dark) {
+  :root:has(.desk) {
+    --wash: #0e1116;
+    --ink: #f3f5fa;
+    --line: #2d333d;
+    --white: #181c23;
+    --sub: #242a33;
+    --muted: #a0abbc;
+    --accent: #79e6c5;
+    --mint: #173a34;
+    --danger: #ff9894;
+    --button: #75e3be;
+    --buttonInk: #0a302a;
+    --meter: #57d7ac;
+    --shadow: 0 6px 18px #00000012;
+  }
+}
+.console.desk {
+  max-width: 1210px;
+  padding: 0 clamp(20px, 4vw, 55px) 26px;
+  letter-spacing: -0.018em;
+}
+.desk header {
+  padding: 24px 0;
+  gap: 14px;
+}
+.desk header .brand {
+  font-size: 20px;
+}
+.desk header .brand img {
+  width: 35px;
+  height: 35px;
+}
+.desk .deskActions,
+.desk .deskLine,
+.desk .deskItem,
+.desk .deskSwitch,
+.desk .deskHint,
+.desk .selectedDisk {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.desk .deskLine,
+.desk .deskSwitch {
+  justify-content: space-between;
+}
+.desk .deskActions {
+  flex-wrap: wrap;
+}
+.desk button,
+.desk a {
+  transition:
+    background 0.16s,
+    box-shadow 0.16s,
+    transform 0.16s;
+}
+.desk :is(.primary, .light, .stop, .icon) {
+  font-size: 13.5px;
+  font-weight: 560;
+  min-height: 37px;
+  border-radius: 10px;
+  padding: 0 13px;
+  gap: 7px;
+}
+.desk .light {
+  background: var(--white);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+.desk :is(.light, .stop, .icon):hover {
+  background: var(--sub);
+}
+.desk :is(.light, .stop) svg {
+  width: 16px;
+  height: 16px;
+}
+.desk .icon {
+  padding: 0;
+  width: 35px;
+  height: 35px;
+}
+.desk .stop,
+.desk .power {
+  color: var(--danger);
+}
+.desk .primary {
+  background: var(--button);
+  color: var(--buttonInk);
+  box-shadow: none;
+}
+.desk .primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 12px #0bad841a;
+}
+.desk .setup,
+.deskPanel,
+.desk .connection {
+  border: 1px solid var(--line);
+  background: var(--white);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+}
+.desk .setup {
+  grid-template-columns: 1.3fr 1fr;
+  position: relative;
+  align-items: stretch;
+}
+.desk .copy {
+  padding: 30px 34px;
+  position: relative;
+  z-index: 1;
+}
+.desk .copy h1 {
+  font-size: clamp(30px, 3vw, 40px);
+  letter-spacing: -0.055em;
+  margin: 16px 0 9px;
+  font-weight: 635;
+}
+.desk .copy p {
+  max-width: 46ch;
+  font-size: 14px;
+  margin-bottom: 17px;
+}
+.desk .deviceTag {
+  font-size: 13px;
+}
+.desk .deviceTag.live i {
+  box-shadow: 0 0 0 4px #1db38b18;
+  margin: 0 3px 0 8px;
+}
+.desk .account {
+  margin: 0 0 15px;
+  display: flex;
+  width: fit-content;
+  font-size: 13px;
+}
+.desk .alternate {
+  margin: 10px 0 -8px;
+}
+.desk .copy .primary {
+  min-height: 42px;
+  padding-inline: 17px;
+  font-size: 14px;
+}
+.desk .art {
+  min-height: 205px;
+  border-radius: 0;
+  margin: 0;
+  padding: 18px;
+  background:
+    radial-gradient(circle, #37b39c33 1px, transparent 1.3px) 50% 50%/14px 14px,
+    linear-gradient(115deg, var(--white) 4%, var(--mint));
+  isolation: isolate;
+  overflow: hidden;
+}
+.desk .art:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--white), transparent 48%);
+  z-index: -1;
+}
+.wire,
+.wire span,
+.wire b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wire {
+  width: min(95%, 330px);
+  padding: 8px 0;
+}
+.wire span {
+  background: var(--white);
+  width: 25%;
+  aspect-ratio: 1;
+  border-radius: 26%;
+  color: var(--ink);
+  box-shadow:
+    0 8px 30px #044d3b15,
+    0 2px 5px #0f463c19,
+    inset 0 0 0 1px var(--line);
+}
+.wire span svg {
+  width: 50%;
+  height: 50%;
+  stroke-width: 1.55;
+}
+.wire i {
+  width: 17%;
+  border-top: 2px dashed var(--meter);
+  opacity: 0.7;
+}
+.wire b {
+  background: var(--button);
+  color: var(--buttonInk);
+  border-radius: 50%;
+  width: 13%;
+  aspect-ratio: 1;
+  box-shadow: 0 0 0 7px #2db89a22;
+}
+.wire b svg {
+  width: 54%;
+  stroke-width: 2.5;
+}
+.desk .art .steps {
+  margin: 24px 0 0;
+  position: static;
+  gap: 11px;
+}
+.desk .linkHelp {
+  margin-top: 10px;
+  max-width: 45ch;
+}
+.desk .settings {
+  margin: 18px 0;
+}
+.desk .connection {
+  border-radius: 15px;
+  padding: 14px 22px;
+  margin: 0 0 18px;
+  gap: 14px;
+}
+.desk .connection b {
+  font-size: 14px;
+}
+.desk .connection small {
+  margin-top: 3px;
+  font-size: 12.5px;
+}
+.desk .connection .tile {
+  background: var(--mint);
+  color: var(--accent);
+  height: 36px;
+  width: 36px;
+}
+.desk .connection .tile svg {
+  width: 18px;
+}
+.desk .deskPanels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-bottom: 18px;
+  align-items: start;
+}
+.deskPanel {
+  padding: 21px 24px;
+  min-width: 0;
+}
+.desk .deskPanel h2,
+.desk .deskModal h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 635;
+  letter-spacing: -0.045em;
+}
+.desk .deskPanel em {
+  font-size: 12px;
+  vertical-align: 1px;
+  margin-left: 5px;
+}
+.deskPanel > .deskLine {
+  min-height: 38px;
+}
+.deskItem {
+  font-size: 14px;
+  line-height: 1.5;
+  min-width: 0;
+  padding: 15px 0;
+}
+.deskItem + .deskItem,
+.phoneEntry + .phoneEntry {
+  border-top: 1px solid var(--line);
+}
+.desk .deskItem > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.desk .deskItem b {
+  font-size: 15px;
+  letter-spacing: -0.025em;
+}
+.deskItem small {
+  font-size: 13px;
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.desk .deskSymbol {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--mint);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.desk .rootItem {
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 0;
+}
+.desk .rootItem .deskSymbol {
+  background: #428cff20;
+  color: #518ef5;
+}
+.desk .rootItem .deskSymbol svg {
+  fill: #428cff20;
+}
+.desk progress {
+  display: block;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  background: var(--sub);
+  accent-color: var(--meter);
+  margin: 13px 0 7px;
+}
+.desk progress::-webkit-progress-bar {
+  background: var(--sub);
+}
+.desk progress::-webkit-progress-value {
+  background: var(--meter);
+  border-radius: 5px;
+}
+.desk progress::-moz-progress-bar {
+  background: var(--meter);
+}
+.deskAdd {
+  width: 100%;
+  border: 1px dashed color-mix(in srgb, var(--ink) 20%, transparent);
+  background: color-mix(in srgb, var(--sub) 40%, transparent);
+  color: var(--accent);
+  height: 43px;
+  font-size: 14px;
+}
+.deskAdd:hover {
+  background: var(--mint);
+}
+.desk .deskHint {
+  margin-top: 15px;
+  gap: 7px;
+  font-size: 12.5px;
+}
+.desk .phoneEntry .stop {
+  padding-inline: 8px;
+}
+.desk .deskSwitch {
+  flex-direction: row;
+  color: var(--ink);
+  font-weight: 470;
+  font-size: 13.5px;
+  cursor: pointer;
+  padding: 10px 0;
+  line-height: 1.45;
+}
+.desk .phoneEntry .deskSwitch {
+  border-top: 1px solid var(--line);
+}
+.desk .deskSwitch input {
+  appearance: none;
+  width: 36px;
+  height: 21px;
+  margin: 0;
+  background: color-mix(in srgb, var(--muted) 48%, var(--white));
+  border-radius: 20px;
+  cursor: pointer;
+  flex: none;
+  order: 2;
+  padding: 3px;
+}
+.desk .deskSwitch input:before {
+  content: '';
+  display: block;
+  width: 15px;
+  height: 15px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.14s;
+}
+.desk .deskSwitch input:checked {
+  background: #059b74;
+}
+.desk .deskSwitch input:checked:before {
+  transform: translateX(15px);
+}
+.desk input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.desk .note {
+  justify-content: center;
+}
+.deskModal {
+  margin: auto;
+  width: min(585px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 26px 130px #0004;
+  padding: 24px 28px;
+}
+.deskModal::backdrop {
+  background: #030a1866;
+  backdrop-filter: blur(5px);
+}
+.deskModal fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.deskModal p {
+  font-size: 14px;
+  margin: 10px 0 14px;
+}
+.deskModal .deskItem {
+  padding: 10px 0;
+  gap: 10px;
+}
+.deskModal .deskItem > svg,
+.deskModal .selectedDisk {
+  color: var(--accent);
+}
+.deskModal .deskActions {
+  margin: 12px 0;
+}
+.deskModal .end {
+  justify-content: flex-end;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  margin: 20px 0 0;
+}
+.deskModal h3 {
+  margin: 0;
+  letter-spacing: -0.03em;
+  font-size: 16px;
+}
+.deskModal form {
+  margin-bottom: 16px;
+}
+.deskModal form input {
+  padding: 10px 12px;
+  font-size: 14px;
+  border-radius: 10px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  flex: 1;
+}
+.deskModal .sessionNote {
+  color: var(--accent);
+  font-size: 13px;
+  background: var(--mint);
+  padding: 10px;
+  border-radius: 8px;
+}
+.deskModal small {
+  margin-top: 7px;
+}
+@media (max-width: 870px) {
+  .desk .deskPanels {
+    grid-template-columns: 1fr;
+  }
+  .desk .art .steps {
+    display: none;
+  }
+  .desk .copy {
+    padding: 26px;
+  }
+}
+@media (max-width: 700px) {
+  .desk .setup {
+    grid-template-columns: 1fr;
+  }
+  .desk .art:not(:has(.qr, .match)) {
+    display: none;
+  }
+  .desk header {
+    flex-wrap: wrap;
+    padding-block: 16px;
+  }
+  .desk .connection {
+    align-items: center;
+  }
+  .desk .connection .deskSwitch {
+    flex-basis: 100%;
+  }
+  .desk .copy,
+  .desk .deskPanel,
+  .deskModal {
+    padding: 18px;
+  }
+  .desk .deskLine,
+  .desk .deskItem {
+    flex-wrap: wrap;
+  }
+  .desk .deskLine input {
+    flex-basis: 55%;
+  }
+  .desk .deskLine h2 {
+    font-size: 16px;
+  }
+  .desk .deskItem > div {
+    min-width: 90px;
+  }
+  .desk .light,
+  .desk .stop {
+    padding-inline: 9px;
+  }
+}

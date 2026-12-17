@@ -1,8 +1,8 @@
+import { DeskSettings, ConnectionArt, DesktopTrash } from './desktop'
 import React, { useEffect, useState } from 'react'
 import {
   Smartphone,
   Laptop,
-  Plus,
   Check,
   Copy,
   QrCode,
@@ -10,14 +10,12 @@ import {
   X,
   LoaderCircle,
   ChevronRight,
-  FolderOpen,
   Power,
   Info,
   LockKeyhole,
-  Globe,
   ArrowUpRight,
 } from 'lucide-react'
-import { Brand, Loading, api, IconBtn, date } from './common'
+import { Brand, Loading, api, IconBtn } from './common'
 
 export function Gate({ admin, error, pair }) {
   const [link, setLink] = useState('')
@@ -29,7 +27,7 @@ export function Gate({ admin, error, pair }) {
         <h1>{admin ? 'Open on your laptop' : 'Connect your phone'}</h1>
         <p>
           {admin
-            ? 'Open Laptop Connect from your applications menu to manage access.'
+            ? 'Open Foldway from your applications menu to manage access.'
             : 'Choose iPhone or browser on your laptop, then scan the pairing code with your camera.'}
         </p>
         {error && <p role="alert">{error}</p>}
@@ -143,11 +141,12 @@ export function Illustration() {
   )
 }
 
-export function Console({ browse }) {
+export function Console() {
   const [state, set] = useState(null),
     [problem, warn] = useState(''),
     [busy, lock] = useState(false),
     [copied, copy] = useState(false)
+  const [invite, invitePhone] = useState(false)
   const [selection, choose] = useState(null)
   const [install, showInstall] = useState(false)
   const [uploadGrant, grant] = useState(null)
@@ -157,7 +156,7 @@ export function Console({ browse }) {
       set(await api('control', { action, key, uploads: action === 'allow' && uploadGrant === key }))
       warn('')
     } catch (e) {
-      warn(e.message || 'Unable to reach Laptop Connect. Open it again from Applications.')
+      warn(e.message || 'Unable to reach Foldway. Open it again from Applications.')
     } finally {
       lock(false)
     }
@@ -183,7 +182,7 @@ export function Console({ browse }) {
         }
       } catch {
         hadPollError = true
-        if (active) warn('Reopen Laptop Connect to reconnect.')
+        if (active) warn('Reopen Foldway to reconnect.')
       } finally {
         inFlight = false
         if (active) timer = setTimeout(poll, 1000)
@@ -203,32 +202,43 @@ export function Console({ browse }) {
     }
   }, [busy])
   if (!state) return problem ? <Gate admin error={problem} /> : <Loading />
-  const { host, roots, phase, qr, expires, link, devices, message, fixed } = state
+  const { host, roots, phase, qr, expires, link, devices, message } = state
   const running = phase === 'on',
     starting = phase === 'starting'
   const selected = phase === 'off' && !state.saved ? selection || state.mode : state.mode
   const app = selected === 'app',
-    browser = selected === 'private',
-    persistent = app || browser
+    browser = selected === 'private'
   const { approval, permission, account, login } = state
+  const displayName = state.detail
+    ?.replace(/^laptop-connect(?=-|$)/, 'foldway')
+    .replace(/^lc-server-/, 'foldway-server-')
   const connected = running && devices.length > 0 && !link && !approval
   const step = connected ? 2 : running ? 1 : 0
   const installing = browser && install && !approval && !connected
   function instructions() {
+    if (state.unavailable)
+      return [
+        'Check shared folders',
+        'A selected location is missing. Reconnect it or change your selection in Edit folders.',
+      ]
+    if (invite && connected && app)
+      return [
+        'Pair another phone',
+        'Open Foldway on another Android phone, sign in with the same account and select ' +
+          (displayName || host) +
+          '. Compare the codes here.',
+      ]
     if (installing)
       return [
         'Get Tailscale on your phone',
         'Scan this code to download Tailscale. Sign in with the same account you use on this laptop.',
       ]
     if (approval)
-      return [
-        'Do the codes match?',
-        'Only approve if you see these six digits in Laptop Connect on your phone.',
-      ]
+      return ['Do the codes match?', 'Only approve if you see these six digits in Foldway on your phone.']
     if (connected)
       return [
         devices.length > 1 ? devices.length + ' phones paired' : 'Phone connected',
-        'Open Laptop Connect on your phone to browse your files. Keep this laptop awake and online.',
+        'Keep this computer awake and online. You can close this window.',
       ]
     if (starting) {
       if (permission)
@@ -250,46 +260,58 @@ export function Console({ browse }) {
         return [
           'Open the Android app',
           <>
-            Open Laptop Connect on your phone, sign in with the same account and tap{' '}
-            <b>{state.detail || 'laptop-connect'}</b>.
+            Open Foldway on your phone, sign in with the same account and tap{' '}
+            <b>{displayName || 'foldway'}</b>.
           </>,
         ]
       if (!link) return ['Ready to pair', 'Get a fresh pairing code to continue.']
       return [
         'Scan to connect',
-        browser
-          ? 'Sign in to the Tailscale app on your phone with the same account. Then scan this code with your camera.'
-          : 'Use your phone camera to scan the code and open the link.',
+        'Sign in to the Tailscale app on your phone with the same account. Then scan this code with your camera.',
       ]
     }
     if (state.saved) return ['Welcome back', 'Start sharing again to reconnect your paired phone.']
     if (app)
       return [
         'Connect your phone',
-        'Browse files, photos and videos on Android, even away from home. We’ll guide you through a private sign-in.',
+        'Review your shared folders below, then connect your Android phone with your personal Tailscale account.',
       ]
-    if (browser)
-      return [
-        'iPhone or browser',
-        'Use the Tailscale app on your phone and sign in with the same account on both devices. We’ll prepare a private QR code.',
-      ]
-    if (fixed) return ['Connect your phone', 'Connect with your configured address.']
     return [
-      'Quick link',
-      'Temporary Cloudflare access for testing. Choose Android or browser for videos and large downloads.',
+      'iPhone or browser',
+      'Use the Tailscale app on your phone and sign in with the same account on both devices. We’ll prepare a private QR code.',
     ]
   }
   const [title, description] = instructions()
   const ttl = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
   return (
-    <main className="console">
+    <main className={'console desk ' + (connected ? 'isPaired' : '')}>
       <header>
         <Brand />
-        <button className="light" onClick={browse}>
-          <FolderOpen />
-          Browse files
-          <ChevronRight size={16} />
-        </button>
+        <div className="deskActions">
+          <DesktopTrash key={JSON.stringify(roots)} />
+          {phase !== 'off' && (
+            <button
+              className="light power"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  running &&
+                  devices.length &&
+                  !window.confirm(
+                    'Stop sharing and forget all paired phones? You will need to pair them again.',
+                  )
+                )
+                  return
+                showInstall(false)
+                invitePhone(false)
+                action('stop')
+              }}
+            >
+              <Power />
+              {running ? 'Stop sharing' : 'Cancel'}
+            </button>
+          )}
+        </div>
       </header>
       <section className="setup">
         <div className="copy">
@@ -297,7 +319,7 @@ export function Console({ browse }) {
             <Laptop size={17} />
             {host}
             <i />
-            {running ? 'Sharing' : starting ? 'Connecting' : 'Private'}
+            {running ? 'Sharing' : starting ? 'Connecting' : 'Sharing off'}
           </span>
 
           <h1 aria-live="polite">{title}</h1>
@@ -307,6 +329,12 @@ export function Console({ browse }) {
               <Check size={16} />
               {account}
             </div>
+          )}
+          {connected && app && (
+            <button className="light" onClick={() => invitePhone(!invite)}>
+              <Smartphone />
+              {invite ? 'Done' : 'Pair another phone'}
+            </button>
           )}
           {browser && !approval && !connected && !starting && (
             <div className="alternate installHelp">
@@ -330,22 +358,20 @@ export function Console({ browse }) {
           )}
           {!installing && !running && !starting && (
             <>
-              <button className="primary" disabled={busy} onClick={() => action('start', selected)}>
+              <button
+                className="primary"
+                disabled={busy || state.unavailable}
+                onClick={() => action('start', selected)}
+              >
                 {app ? <Smartphone /> : <QrCode />}
                 {app && !state.saved ? 'Connect Android' : 'Start sharing'}
               </button>
-              {state.privateAvailable && !fixed && !state.saved && (
+              {state.privateAvailable && !state.saved && (
                 <div className="alternate">
                   <button onClick={() => choose(app ? 'private' : 'app')}>
                     {app ? 'iPhone or browser' : 'Use Android app'}
                     <ChevronRight size={16} />
                   </button>
-                  {browser && (
-                    <button onClick={() => choose('quick')}>
-                      <Globe size={15} />
-                      Quick link
-                    </button>
-                  )}
                 </div>
               )}
             </>
@@ -362,7 +388,14 @@ export function Console({ browse }) {
           )}
           {approval && !approval.approved && (
             <div className="decision">
-              <button className="primary" disabled={busy} onClick={() => action('allow', approval.key)}>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => {
+                  invitePhone(false)
+                  action('allow', approval.key)
+                }}
+              >
                 <Check />
                 Approve phone
               </button>
@@ -402,7 +435,7 @@ export function Console({ browse }) {
               }}
             >
               {copied ? <Check /> : <Copy />}
-              {copied ? 'Copied' : 'Copy one-time link'}
+              {copied ? 'Pairing link copied' : 'Copy browser pairing link'}
             </button>
           )}
           {running && !app && !link && !approval && !installing && (
@@ -411,18 +444,11 @@ export function Console({ browse }) {
               Pair a phone
             </button>
           )}
-          {phase !== 'off' && (
-            <button
-              className="stop"
-              disabled={busy}
-              onClick={() => {
-                showInstall(false)
-                action('stop')
-              }}
-            >
-              <Power />
-              {running ? 'Stop sharing' : 'Cancel'}
-            </button>
+          {running && link && !approval && !installing && (
+            <small className="linkHelp">
+              This is the same invitation as the QR code. Open it on your own phone to pair once within five
+              minutes. Anyone able to use it can access your shared folders.
+            </small>
           )}
           {(message || problem) && <p role="alert">{message || problem}</p>}
         </div>
@@ -459,13 +485,13 @@ export function Console({ browse }) {
               </div>
             </div>
           ) : (
-            <Illustration />
+            <ConnectionArt live={running} />
           )}
-          {persistent && !link && !installing && <Steps step={step} />}
+          {!link && !installing && !connected && <Steps step={step} />}
         </div>
       </section>
       <section className="settings">
-        {running && (persistent || fixed) && (
+        {running && (
           <div className="setting connection">
             <span className="tile">
               <LockKeyhole />
@@ -479,7 +505,7 @@ export function Console({ browse }) {
               </small>
             </div>
             {devices.length > 0 && state.stable && (
-              <label>
+              <label className="deskSwitch">
                 <input
                   type="checkbox"
                   checked={state.resume}
@@ -491,93 +517,24 @@ export function Console({ browse }) {
             )}
           </div>
         )}
-        <div className="folders-head">
-          <h2>Shared folders</h2>
-          {phase === 'off' && (
-            <button className="light" disabled={busy} onClick={() => action('add')}>
-              <Plus />
-              Add folder
-            </button>
-          )}
-        </div>
-        {roots.map((root, i) => (
-          <div className="setting" key={root}>
-            <span className="tile">
-              <FolderOpen />
-            </span>
-            <div>
-              <b>{root}</b>
-              <small>Key stores and private app folders excluded</small>
-            </div>
-            {i >= state.defaultCount && phase === 'off' && (
-              <button className="stop" disabled={busy} onClick={() => action('remove', i)}>
-                Remove
-              </button>
-            )}
-          </div>
-        ))}
-        <h2>
-          Paired devices <em>{devices.length}</em>
-        </h2>
-        {!devices.length && (
-          <div className="setting">
-            <span className="tile">
-              <Smartphone />
-            </span>
-            <div>
-              <b>No phones paired</b>
-              <small>Devices will appear here when they connect.</small>
-            </div>
-          </div>
-        )}
-        {devices.map((d) => (
-          <div className="setting" key={d.key}>
-            <span className="tile">
-              <Smartphone />
-            </span>
-            <div>
-              <b>{d.name}</b>
-              <small>
-                Paired {date(d.since)} · Last active {date(d.last)}
-              </small>
-            </div>
-            {persistent && (
-              <label className="uploadPermission">
-                <input
-                  type="checkbox"
-                  checked={d.uploads}
-                  disabled={busy}
-                  onChange={(e) => action('uploads', { device: d.key, enabled: e.target.checked })}
-                />
-                Allow uploads and new folders
-              </label>
-            )}
-            {persistent && (
-              <label className="uploadPermission">
-                <input
-                  type="checkbox"
-                  checked={!!d.manage}
-                  disabled={busy}
-                  onChange={(e) => action('manage', { device: d.key, enabled: e.target.checked })}
-                />
-                Allow rename, move, trash and restore
-              </label>
-            )}
-            <button className="stop" onClick={() => action('revoke', d.key)}>
-              Disconnect
-            </button>
-          </div>
-        ))}
+        <DeskSettings
+          state={state}
+          action={action}
+          busy={busy}
+          update={(value) => {
+            set(value)
+            warn('')
+            invitePhone(false)
+            choose(null)
+            showInstall(false)
+          }}
+        />
         <div className="note">
           <Info size={18} />
           <span>
             {app
-              ? 'Each device uses your own Tailscale account. Only phones you approve can open these folders.'
-              : browser
-                ? 'Your phone needs the Tailscale app. Keep pairing codes private.'
-                : fixed
-                  ? 'Keep your pairing code private.'
-                  : 'Cloudflare handles traffic for temporary links. Keep the pairing code private.'}
+              ? 'Only phones you approve can access shared folders. Change permissions for each phone above.'
+              : 'Your phone needs the Tailscale app. Keep pairing codes private.'}
           </span>
         </div>
       </section>

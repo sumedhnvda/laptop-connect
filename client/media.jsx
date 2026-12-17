@@ -1,3 +1,4 @@
+import { PlayerControls, togglePlayback } from './player'
 import React, { useEffect, useState, useRef } from 'react'
 import {
   ChevronLeft,
@@ -115,11 +116,12 @@ function Movie({ item }) {
           ref={player}
           hidden={failed}
           poster={src(item, 'thumb')}
-          controls
+          onClick={() => togglePlayback(player.current)}
           playsInline
           preload="metadata"
           onPlay={() => setResume(0)}
         />
+        {!failed && <PlayerControls player={player} item={item} />}
         {waiting && (
           <span className="buffer" role="status">
             Preparing {transcode ? '720p stream' : 'video'}…
@@ -218,19 +220,41 @@ export default function Gallery({ item, items, choose }) {
   }
   useEffect(() => {
     const keyboard = (e) => {
-      if (e.target.tagName === 'VIDEO' || zoom) return
+      if (movie || zoom || e.target.closest('input')) return
       if (e.key === 'ArrowRight') step(1)
       if (e.key === 'ArrowLeft') step(-1)
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [index, items, zoom, choose])
+  }, [index, items, zoom, choose, movie])
+  // Prefetch adjacent photos so gallery swipes render immediately.
+  useEffect(() => {
+    const preloads = []
+    for (const delta of [1, -1]) {
+      const neighbor = items[index + delta]
+      if (!neighbor || kind(neighbor) !== 'image') continue
+      const mode =
+        (neighbor.size > 1400000 && !['gif', 'webp'].includes(ext(neighbor.name))) ||
+        ['tiff', 'tif', 'heif', 'heic'].includes(ext(neighbor.name))
+          ? 'screen'
+          : 'file'
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = src(neighbor, mode)
+      preloads.push(img)
+    }
+    return () => {
+      preloads.length = 0
+    }
+  }, [index, items])
   return (
     <div
       className="gallery"
       onTouchStart={(e) => {
         touch.current =
-          !zoom && e.touches.length === 1 && !e.target.closest('video,button') ? e.touches[0] : null
+          !zoom && e.touches.length === 1 && !e.target.closest('video,button,.movieControls')
+            ? e.touches[0]
+            : null
       }}
       onTouchEnd={(e) => {
         const p = touch.current
@@ -241,7 +265,7 @@ export default function Gallery({ item, items, choose }) {
         if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 2) step(dx > 0 ? -1 : 1)
       }}
     >
-      {movie ? <Movie item={item} /> : <Photo item={item} zoom={zoom} expand={expand} />}
+      {movie ? <Movie key={src(item)} item={item} /> : <Photo item={item} zoom={zoom} expand={expand} />}
       <div className="slidebar">
         <IconBtn label="Previous media" disabled={index <= 0} onClick={() => step(-1)}>
           <ChevronLeft />

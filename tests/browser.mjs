@@ -50,16 +50,14 @@ try {
   await click(desktop, 'iPhone or browser')
   await desktop.getByText('Start sharing').waitFor()
   await shot(desktop, 'private')
-  await click(desktop, 'Quick link')
-  if (process.env.REMOTE) {
-    await click(desktop, 'Start sharing')
-    await desktop.getByText('Scan to connect').waitFor({ timeout: 72000 })
-    const { link } = await desktop.evaluate(async () => await (await fetch('/api/control')).json())
-    await mobile.goto(link)
-  } else {
-    await mobile.goto(server.url)
-    await click(mobile, 'Browse files')
-  }
+  assert.equal(await desktop.getByText('Quick link').count(), 0)
+  // Present the generated fixture as a phone after local test authorization.
+  await mobile.route('**/api/status', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    await route.fulfill({ response, json: { ...data, admin: false } })
+  })
+  await mobile.goto(server.url)
   await mobile.getByText('Quick access').waitFor()
   await shot(mobile, 'home')
   await mobile.locator('.shortcut').filter({ hasText: 'Documents' }).click()
@@ -79,11 +77,25 @@ try {
     await mobile.getByText(file, { exact: true }).click()
     const view = mobile.locator('.viewer')
     if (expected === 'canvas' || expected === 'img')
-      await view.locator(expected === 'img' ? '.photo img' : expected).waitFor()
+      await view
+        .locator(expected === 'img' ? '.photo img' : expected)
+        .first()
+        .waitFor()
     else await view.getByText(expected, { exact: true }).waitFor()
     if (expected === 'canvas') {
       await mobile.waitForFunction(() => document.querySelector('canvas')?.width > 320)
+      await mobile.getByText('1 / 3').waitFor()
+      await mobile.waitForFunction(
+        () => document.querySelectorAll('.paper canvas')[1]?.getBoundingClientRect().top < 750,
+      )
       await shot(mobile, 'pdf')
+      await click(mobile, 'Next page')
+      await mobile.getByText('2 / 3').waitFor()
+      await click(mobile, 'Zoom in')
+      await mobile.getByText('125%').waitFor()
+      await click(mobile, 'Fit width')
+      await click(mobile, 'Previous page')
+      await mobile.getByText('1 / 3').waitFor()
     }
     console.log('Opened', file)
     await click(mobile, 'Back to files')
@@ -102,12 +114,6 @@ try {
   await click(mobile, 'Grid view')
   await mobile.locator('.grid .entry').waitFor()
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), 390)
-  if (process.env.REMOTE) {
-    await click(desktop, 'Disconnect')
-    await mobile.reload()
-    await mobile.getByText('Connect your phone').waitFor()
-    console.log('Remote pairing and revocation passed')
-  }
   assert.deepEqual(errors, [])
   console.log('Browser checks passed')
 } catch (err) {

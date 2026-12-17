@@ -2246,26 +2246,286 @@ tr:first-child {
     padding-bottom: max(22px, env(safe-area-inset-bottom));
   }
 }
-@media(max-width:600px){
+@media (max-width: 600px) {
   .browser .wsQuick {
-    display:grid;
-    grid-template-columns:repeat(5,minmax(0,1fr));
-    gap:3px;
-    padding:6px 3px;
-    background:var(--mint);
-    border-radius:16px;
-    overflow:visible;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 3px;
+    padding: 6px 3px;
+    background: var(--mint);
+    border-radius: 16px;
+    overflow: visible;
   }
   .browser .wsQuick button {
-    position:relative;
-    flex-direction:column;
-    min-width:0;
-    min-height:51px;
-    font-size:11.5px;
-    gap:4px;
-    padding:0;
+    position: relative;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 51px;
+    font-size: 11.5px;
+    gap: 4px;
+    padding: 0;
   }
-  .browser .wsQuick svg {width:19px;height:19px}
-  .browser .wsQuick b {position:absolute;top:0;right:5px;font-size:10px}
-  .browser .quick {background:var(--white);isolation:isolate}
+  .browser .wsQuick svg {
+    width: 19px;
+    height: 19px;
+  }
+  .browser .wsQuick b {
+    position: absolute;
+    top: 0;
+    right: 5px;
+    font-size: 10px;
+  }
+  .browser .quick {
+    background: var(--white);
+    isolation: isolate;
+  }
+}
+
+/* Document reader */
+.continuousPdf {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sub);
+}
+.pageScroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  min-height: 0;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+.pageStack {
+  margin: auto;
+  position: relative;
+}
+.paper {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  background: white;
+  box-shadow: 0 1px 6px #0b231b20;
+}
+.paper canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.readingBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 0;
+  background: var(--white);
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.readingBar i {
+  height: 18px;
+  border-left: 1px solid var(--line);
+  margin: 0 4px;
+}
+.readingBar .icon {
+  width: 39px;
+  height: 40px;
+  color: var(--ink);
+}
+.readingBar button:not(.icon) {
+  height: 38px;
+  color: var(--accent);
+  min-width: 45px;
+}
+.viewer.viewing-pdf header {
+  padding: 5px 10px;
+}
+.viewer.viewing-pdf header small {
+  display: none;
+}
+.viewer.viewing-pdf header b {
+  font-size: 14px;
+}
+.viewer.viewing-video header,
+.viewer.viewing-image header {
+  background: #0b1211;
+  color: white;
+  border-color: #ffffff13;
+}
+.viewer:is(.viewing-video, .viewing-image) header :is(.icon, small) {
+  color: #cce0dc;
+}
+.gallery,
+.cinema,
+.gallery .screen,
+.gallery .photo {
+  background: #0b1211;
+}
+.gallery .screen {
+  background: #000;
+  position: relative;
+  min-height: 0;
+}
+.screen video {
+  cursor: pointer;
+}
+.movieControls {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  padding: 48px 16px 10px;
+  background: linear-gradient(transparent, #000b);
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.movieControls.resting:not(:focus-within) {
+  opacity: 0;
+}
+.movieControls > * {
+  pointer-events: auto;
+}
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin: 0 -7px;
+}
+.transport .icon {
+  width: 40px;
+  height: 40px;
+}
+.transport svg {
+  width: 20px;
+  height: 20px;
+}
+.transport span {
+  font-size: 12px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  margin: 0 auto 0 5px;
+  white-space: nowrap;
+}
+.transport i {
+  opacity: 0.6;
+  font-style: normal;
+}
+.seekRail {
+  position: relative;
+  height: 32px;
+}
+.seekRail input {
+  position: absolute;
+  inset: 0;
+  display: block;
+  appearance: none;
+  margin: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.seekRail input:focus-visible {
+  outline: 2px solid #90e7be;
+}
+.seekRail input::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 8px;
+  background: linear-gradient(to right, #83ebc3 var(--played), #ffffff66 var(--played));
+}
+.seekRail input::-webkit-slider-thumb {
+  appearance: none;
+  background: #90e7be;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  margin-top: -5px;
+  box-shadow: 0 1px 4px #0005;
+}
+.seekRail input::-moz-range-track {
+  height: 5px;
+  border-radius: 8px;
+  background: linear-gradient(to right, #83ebc3 var(--played), #ffffff66 var(--played));
+}
+.seekRail input::-moz-range-thumb {
+  background: #90e7be;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 0;
+}
+.seekTip {
+  position: absolute;
+  bottom: 100%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+}
+.seekTip img {
+  display: block;
+  width: 150px;
+  max-height: 100px;
+  border: 2px solid white;
+  background: black;
+  object-fit: contain;
+  border-radius: 11px;
+  box-shadow: 0 5px 20px #0007;
+  margin: 0 auto 5px;
+}
+.seekTip span {
+  padding: 3px 9px;
+  display: inline-block;
+  background: #000b;
+  border-radius: 16px;
+}
+.gallery .quality {
+  padding-block: 7px;
+}
+.gallery .quality button.chosen {
+  background: #21473d;
+  color: #a3f3d3;
+}
+.screen:fullscreen {
+  height: 100%;
+  width: 100%;
+  background: #000;
+}
+.screen:fullscreen .movieControls {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+@media (max-width: 365px) {
+  .transport .icon {
+    width: 34px;
+  }
+  .transport span {
+    font-size: 11px;
+    margin-left: 0;
+  }
+  .readingBar .icon {
+    width: 34px;
+  }
+}
+@media (max-height: 530px) {
+  .gallery:has(.cinema) :is(.slidebar, .position) {
+    display: none;
+  }
+  .movieControls {
+    padding-bottom: 2px;
+  }
+  .seekTip img {
+    height: 60px;
+    width: 106px;
+  }
+  .viewer.viewing-video header {
+    padding: 2px 12px;
+  }
+  .gallery .quality {
+    padding-block: 2px;
+  }
 }

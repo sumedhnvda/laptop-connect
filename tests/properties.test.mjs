@@ -1,3 +1,4 @@
+import { browserConnector, waitForLink, origin as browserOrigin } from './private-browser.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -6,6 +7,7 @@ import { Readable } from 'node:stream'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, unlink, copyFile } from 'node:fs/promises'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   library,
   blocked,
@@ -14,6 +16,8 @@ import {
   mediaType,
   encodeDispositionFilename,
 } from '../files.mjs'
+import { staging, manage, duplicates, trashList } from '../drive.mjs'
+import { checkFolders, volumes } from '../desktop.mjs'
 import { createByteLru, createPool, createSingleflight, parseSegmentPart } from '../media.mjs'
 import { start, timingSafeStrEqual, isJsonContentType, getCookie, body as parseJsonBody } from '../server.mjs'
 import { pairedDevices } from '../pairing.mjs'
@@ -471,9 +475,9 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
   await writeFile(root + '/note.txt', '0123456789abcdef')
   await copyFile('dist/icon-512.png', root + '/pic.png')
 
-  const origin = 'https://prop.example'
-  const host = 'prop.example'
-  const srv = await start({ roots: [root], fixedOrigin: origin, stateDir })
+  const origin = browserOrigin
+  const host = new URL(origin).host
+  const srv = await start({ roots: [root], ...await browserConnector(stateDir) })
   t.after(() => srv.close())
 
   const adminUrl = new URL(srv.url)
@@ -499,22 +503,23 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
   const started = await httpCall(adminUrl.origin, '/api/control', {
     method: 'POST',
     headers: adminHeaders,
-    body: { action: 'start' },
+    body: { action: 'start', key:'private' },
   })
   assert.equal(started.status, 200)
-  const token = JSON.parse(started.buf.toString()).link.split('#pair=')[1]
+  const ready=await waitForLink(async()=>JSON.parse((await httpCall(adminUrl.origin,'/api/control',{headers:adminHeaders})).buf.toString()))
+  const token = ready.link.split('#pair=')[1]
 
   // CSRF: simple content-type and cross-site must be rejected
   for (const badCt of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
     const res = await httpCall(srv.upstream, '/api/pair', {
       method: 'POST',
-      headers: { host, origin, 'content-type': badCt },
+      headers: { host, "x-lc-device":"test-phone", origin, 'content-type': badCt },
       body: { token },
     })
     assert.equal(res.status, 400)
   }
   const crossSite = await httpCall(srv.upstream, '/api/status', {
-    headers: { host, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'cors' },
+    headers: { host, "x-lc-device":"test-phone", 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'cors' },
   })
   assert.equal(crossSite.status, 403)
 
@@ -523,7 +528,7 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
     Array.from({ length: 8 }, () =>
       httpCall(srv.upstream, '/api/pair', {
         method: 'POST',
-        headers: { host, origin, 'content-type': 'application/json' },
+        headers: { host, "x-lc-device":"test-phone", origin, 'content-type': 'application/json' },
         body: { token },
       }),
     ),
@@ -541,7 +546,7 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
   assert.ok(Number(headStatic.headers['content-length']) > 0)
 
   const thumb = await httpCall(srv.upstream, '/api/thumb?path=0/pic.png', {
-    headers: { host, cookie: phoneCookie },
+    headers: { host, "x-lc-device":"test-phone", cookie: phoneCookie },
   })
   assert.equal(thumb.status, 200)
   const etag = thumb.headers.etag
@@ -549,14 +554,14 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
 
   const headThumb = await httpCall(srv.upstream, '/api/thumb?path=0/pic.png', {
     method: 'HEAD',
-    headers: { host, cookie: phoneCookie },
+    headers: { host, "x-lc-device":"test-phone", cookie: phoneCookie },
   })
   assert.equal(headThumb.status, 200)
   assert.equal(headThumb.buf.length, 0)
 
   // Authorized conditional request gets 304 Not Modified
   const thumb304 = await httpCall(srv.upstream, '/api/thumb?path=0/pic.png', {
-    headers: { host, cookie: phoneCookie, 'if-none-match': etag },
+    headers: { host, "x-lc-device":"test-phone", cookie: phoneCookie, 'if-none-match': etag },
   })
   assert.equal(thumb304.status, 304)
   assert.equal(thumb304.buf.length, 0)
@@ -564,7 +569,7 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
   // POST /api/logout (regression test for broken Disconnect phone button!) MUST revoke & clear cookie
   const logoutRes = await httpCall(srv.upstream, '/api/logout', {
     method: 'POST',
-    headers: { host, origin, 'content-type': 'application/json', cookie: phoneCookie },
+    headers: { host, "x-lc-device":"test-phone", origin, 'content-type': 'application/json', cookie: phoneCookie },
     body: {},
   })
   assert.equal(logoutRes.status, 200)
@@ -572,7 +577,7 @@ test('P7: auth invariants, CSRF, logout revocation, concurrent one-time pairing,
 
   // Revocation + ETag invariant: revoked phone sending If-None-Match MUST get 401, NEVER 304!
   const afterLogout = await httpCall(srv.upstream, '/api/thumb?path=0/pic.png', {
-    headers: { host, cookie: phoneCookie, 'if-none-match': etag },
+    headers: { host, "x-lc-device":"test-phone", cookie: phoneCookie, 'if-none-match': etag },
   })
   assert.equal(afterLogout.status, 401)
 })
@@ -825,7 +830,7 @@ test('P10: upload dedupeName UTF-8 safety, writev integrity, temp cleanup, permi
 
   // 2. Filesystem-level add(): 254-byte duplicate collision, tiny/large writev chunk integrity,
   //    parallel duplicate races, and mid-upload revocation zero-.lc-part-* invariant
-  const root = await mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'lc-p10-'))
+  const root = await mkdtemp('/tmp/lc-p10-')
   t.after(() => rm(root, { recursive: true, force: true }))
   const lib = await library([root])
 
@@ -1163,9 +1168,9 @@ test('P11: singleflight, canonical segment keys, RFC 5987, JSON byte cap, mkdir,
   assert.deepEqual(await parseJsonBody(Readable.from(sliced)), okObj)
 
   // 5. lib.add() mkdir invariants (blocked/hidden/symlink rejection, duplicate 409, dirCache invalidation)
-  const root = await mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'lc-p11-'))
+  const root = await mkdtemp('/tmp/lc-p11-')
   t.after(() => rm(root, { recursive: true, force: true }))
-  const outside = await mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'lc-p11-out-'))
+  const outside = await mkdtemp('/tmp/lc-p11-out-')
   t.after(() => rm(outside, { recursive: true, force: true }))
   await symlink(outside, path.join(root, 'escape'))
   await mkdir(path.join(root, '.secret'))
@@ -1189,21 +1194,24 @@ test('P11: singleflight, canonical segment keys, RFC 5987, JSON byte cap, mkdir,
   await assert.rejects(() => lib.add('0/escape', 'sub', null, () => true), { status: 403 })
 
   // 6. pairing.mjs load() corruption/coercion hardening & 0o600 atomic save
-  const pairDir = await mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'lc-p11-pair-'))
+  const pairDir = await mkdtemp('/tmp/lc-p11-pair-')
   t.after(() => rm(pairDir, { recursive: true, force: true }))
   const store = pairedDevices(pairDir, [root], 'private')
   const devMap = new Map([
-    ['id1', { name: 'Phone', key: 'k1', since: 1, last: 2, expires: Date.now() + 60000, uploads: false }],
+    ['id1', { name: 'Phone', key: 'k1', since: 1, last: 2, expires: Date.now() + 60000, uploads: false, manage: false }],
   ])
   store.save('https://laptop-connect.invalid', devMap, true)
   const rawSaved = JSON.parse(await readFile(path.join(pairDir, 'phones.json'), 'utf8'))
-  // Corrupt uploads to truthy string "yes" and add malformed phone entry
+  // Corrupt uploads & manage to truthy strings and add malformed phone entries
   rawSaved.phones[0].uploads = 'yes'
-  rawSaved.phones.push({ id: 999, key: null, expires: Date.now() + 60000, uploads: true })
+  rawSaved.phones[0].manage = 'yes'
+  rawSaved.phones.push({ id: 999, key: null, expires: Date.now() + 60000, uploads: true, manage: true })
+  rawSaved.phones.push({ id: 'badkey', key: '', expires: Date.now() + 60000, uploads: true, manage: true })
   await writeFile(path.join(pairDir, 'phones.json'), JSON.stringify(rawSaved))
   const loaded = store.load()
-  assert.equal(loaded.phones.length, 1, 'Malformed phone entry must be filtered out')
+  assert.equal(loaded.phones.length, 1, 'Malformed phone entries must be filtered out')
   assert.strictEqual(loaded.phones[0].uploads, false, 'Non-boolean truthy uploads must coerce to false')
+  assert.strictEqual(loaded.phones[0].manage, false, 'Non-boolean truthy manage must coerce to false')
 
   // 7. Real Java Incoming.sanitizeName() property test (runs whenever JDK + Android SDK exist)
   const home = process.env.HOME || ''
@@ -1226,7 +1234,7 @@ test('P11: singleflight, canonical segment keys, RFC 5987, JSON byte cap, mkdir,
   }
   const hasJar = await readFile(sdkJar).then(() => true, () => false)
   if (javaBin && hasJar) {
-    const jtmp = await mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'lc-java-'))
+    const jtmp = await mkdtemp('/tmp/lc-java-')
     t.after(() => rm(jtmp, { recursive: true, force: true }))
     const driver = `
 package app.laptopconnect;
@@ -1264,5 +1272,331 @@ public class SanitizeFuzz {
     execFileSync(path.join(javaBin, 'javac'), ['-cp', sdkJar, '-d', jtmp, ...(await readdir('android')).filter(f=>f.endsWith('.java')).map(f=>'android/'+f), path.join(jtmp, 'SanitizeFuzz.java')])
     const jout = execFileSync(path.join(javaBin, 'java'), ['-cp', `${jtmp}:${sdkJar}`, 'app.laptopconnect.SanitizeFuzz'], { encoding: 'utf8' })
     assert.match(jout, /JAVA_SANITIZE_OK:18/)
+  }
+})
+
+// ============================================================================
+// P12: Resumable Staging Invariants & Two-Stage Duplicates Oracle Equivalence
+//      (Counterexamples C5, C6 & Invariants I3, I4)
+// ============================================================================
+test('P12: staging truncation guard, corrupt .done recovery, chunk convergence & duplicates() oracle equivalence', async (t) => {
+  const r = rng(1212)
+  const dir = await mkdtemp('/tmp/lc-p12-')
+  const root = dir + '/Home'
+  await mkdir(root, { recursive: true })
+  const lib = await library([root])
+  const parts = staging(dir)
+  t.after(async () => {
+    parts.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const yes = () => true
+
+  // 1. Truncated stream (req.complete === false) MUST fail 400 and NEVER advance committed offset (C5)
+  const truncStream = Readable.from([Buffer.from('part-data')])
+  truncStream.complete = false
+  await assert.rejects(
+    parts.part(
+      lib,
+      'owner1',
+      '0',
+      new URLSearchParams({ id: 'trunc-test-id-01', name: 'video.bin', offset: '0', size: '100' }),
+      truncStream,
+      yes,
+    ),
+    { status: 400 },
+  )
+  // Probing offset 0 afterwards confirms 0 bytes were committed
+  const probe = await parts.part(
+    lib,
+    'owner1',
+    '0',
+    new URLSearchParams({ id: 'trunc-test-id-01', name: 'video.bin', offset: '0', size: '100' }),
+    Readable.from([]),
+    yes,
+  )
+  assert.deepEqual(probe, { offset: 0 })
+
+  // 2. Randomized chunk-split + duplicate-retry + out-of-order offset convergence
+  const payload = Buffer.alloc(90_000)
+  for (let i = 0; i < payload.length; i++) payload[i] = Math.floor(r() * 256)
+  let pos = 0
+  let finalRes = null
+  const tid = 'conv-transfer-9999'
+  while (pos < payload.length) {
+    // Inject occasional stale/duplicate offset probes
+    if (pos > 0 && r() < 0.35) {
+      const staleOff = randInt(r, 0, pos - 1)
+      const dup = await parts.part(
+        lib,
+        'owner1',
+        '0',
+        new URLSearchParams({ id: tid, name: 'blob.bin', offset: String(staleOff), size: String(payload.length) }),
+        Readable.from([payload.subarray(staleOff, Math.min(staleOff + 1024, payload.length))]),
+        yes,
+      )
+      assert.deepEqual(dup, { offset: pos }, 'Stale offset must return exact server committed offset without appending')
+    }
+    const step = Math.min(payload.length - pos, randInt(r, 1024, 24000))
+    const res = await parts.part(
+      lib,
+      'owner1',
+      '0',
+      new URLSearchParams({ id: tid, name: 'blob.bin', offset: String(pos), size: String(payload.length) }),
+      Readable.from([payload.subarray(pos, pos + step)]),
+      yes,
+    )
+    if (res.name) {
+      finalRes = res
+      break
+    }
+    assert.equal(res.offset, pos + step)
+    pos = res.offset
+  }
+  assert.ok(finalRes && finalRes.size === payload.length)
+  assert.deepEqual(await readFile(root + '/' + finalRes.name), payload)
+
+  // 3. Corrupt .done receipt recovery (C6): corrupting .done must not throw 500
+  const transferFiles = await readdir(path.join(dir, 'transfers'))
+  const doneFile = transferFiles.find((f) => f.endsWith('.done'))
+  assert.ok(doneFile)
+  await writeFile(path.join(dir, 'transfers', doneFile), '{corrupt-half-written')
+  const recovered = await parts.part(
+    lib,
+    'owner1',
+    '0',
+    new URLSearchParams({ id: tid, name: 'blob.bin', offset: '0', size: String(payload.length) }),
+    Readable.from([payload.subarray(0, 100)]),
+    yes,
+  )
+  assert.equal(recovered.offset, 100)
+
+  // 4. Two-stage duplicates() oracle equivalence against brute-force full SHA-256 (I3)
+  const dupDir = root + '/dups'
+  await mkdir(dupDir)
+  // Craft adversarial same-size files (> 16 KiB) differing ONLY in head, ONLY in tail, ONLY in middle, and exact clones
+  const baseLarge = Buffer.alloc(32768, 0x41)
+  const diffHead = Buffer.from(baseLarge)
+  diffHead[12] = 0x99
+  const diffTail = Buffer.from(baseLarge)
+  diffTail[diffTail.length - 17] = 0x88
+  const diffMid = Buffer.from(baseLarge)
+  diffMid[16000] = 0x77
+  const fixtures = [
+    ['large_a.bin', baseLarge],
+    ['large_a_clone.bin', Buffer.from(baseLarge)],
+    ['large_head.bin', diffHead],
+    ['large_tail.bin', diffTail],
+    ['large_mid.bin', diffMid],
+    ['large_mid_clone.bin', Buffer.from(diffMid)],
+    ['small_1.txt', Buffer.from('hello')],
+    ['small_2.txt', Buffer.from('hello')],
+    ['small_diff.txt', Buffer.from('hell0')],
+    ['empty_1.txt', Buffer.alloc(0)],
+    ['empty_2.txt', Buffer.alloc(0)],
+  ]
+  for (let i = 0; i < 20; i++) {
+    const sz = pick(r, [100, 16384, 16385, 24000])
+    const b = Buffer.alloc(sz, i & 255)
+    fixtures.push([`rand_${i}.dat`, b])
+    if (i % 4 === 0) fixtures.push([`rand_${i}_copy.dat`, Buffer.from(b)])
+  }
+  await Promise.all(fixtures.map(([name, buf]) => writeFile(dupDir + '/' + name, buf)))
+
+  // Brute-force SHA-256 oracle
+  const oracleMap = new Map()
+  for (const [name, buf] of fixtures) {
+    const h = createHash('sha256').update(buf).digest('hex')
+    if (!oracleMap.has(h)) oracleMap.set(h, [])
+    oracleMap.get(h).push(name)
+  }
+  const expected = [...oracleMap.values()]
+    .filter((g) => g.length > 1)
+    .map((g) => g.sort())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+
+  const { groups, partial } = await duplicates(lib, '0/dups', yes)
+  assert.equal(partial, false)
+  const actual = groups.map((g) => g.map((x) => x.name).sort()).sort((a, b) => a[0].localeCompare(b[0]))
+  assert.deepEqual(actual, expected, 'Two-stage duplicates() MUST match brute-force SHA-256 identically')
+})
+
+// ============================================================================
+// P13: Zero-Staleness Cache Coherence & Stateful File Management Model Check
+//      (Counterexamples C1, C3, C4 & Invariants I1, I2)
+// ============================================================================
+test('P13: zero-staleness on in-place overwrite & same-tick manage() mutations, plus symlink relocation guard', async (t) => {
+  const r = rng(1313)
+  const root = await mkdtemp('/tmp/lc-p13-')
+  const outside = await mkdtemp('/tmp/lc-p13-out-')
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  })
+  const lib = await library([root])
+  const yes = () => true
+
+  // 1. In-place overwrite zero-staleness (C3): parent dir mtime does NOT change, yet search MUST see updated size immediately
+  await writeFile(root + '/live.txt', '12345')
+  const s1 = await lib.list('0', false, 'live')
+  assert.equal(s1.results.length, 1)
+  assert.equal(s1.results[0].size, 5)
+  await writeFile(root + '/live.txt', 'x'.repeat(4096))
+  const s2 = await lib.list('0', false, 'live')
+  assert.equal(s2.results.length, 1)
+  assert.equal(s2.results[0].size, 4096, 'In-place overwrite must NEVER return stale size from stat cache')
+
+  // 2. Same-tick rename/move/trash/restore zero-staleness (C4): run 30 rapid mutations without sleeps
+  await mkdir(root + '/box')
+  const shadow = new Set()
+  for (let i = 0; i < 10; i++) {
+    const name = `f_${i}.txt`
+    await lib.add('0/box', name, Readable.from([Buffer.from(`v${i}`)]), yes)
+    shadow.add(name)
+  }
+  const verifyBox = async (step) => {
+    const listed = (await lib.list('0/box', false, '')).results.map((x) => x.name).sort()
+    const truth = (await readdir(root + '/box')).sort()
+    assert.deepEqual(listed, truth, `dirCache stale at step ${step}`)
+    assert.deepEqual(listed, [...shadow].sort(), `shadow model mismatch at step ${step}`)
+  }
+  await verifyBox('init')
+  for (let step = 0; step < 30; step++) {
+    const names = [...shadow]
+    const op = pick(r, ['rename', 'trashRestore', 'copy'])
+    const target = pick(r, names)
+    if (op === 'rename') {
+      const next = `r_${step}.txt`
+      await manage(lib, { op: 'rename', path: '0/box/' + target, name: next }, yes)
+      shadow.delete(target)
+      shadow.add(next)
+    } else if (op === 'trashRestore') {
+      await manage(lib, { op: 'trash', path: '0/box/' + target }, yes)
+      shadow.delete(target)
+      await verifyBox(`trash-${step}`)
+      const items = (await trashList(lib)).items
+      const entry = items.find((x) => x.name === target)
+      assert.ok(entry)
+      await manage(lib, { op: 'restore', id: entry.id, rootIndex: entry.rootIndex }, yes)
+      shadow.add(target)
+    } else {
+      await manage(lib, { op: 'copy', path: '0/box/' + target, dest: '0/box' }, yes)
+      const truth = await readdir(root + '/box')
+      for (const n of truth) shadow.add(n)
+    }
+    await verifyBox(`step-${step}-${op}`)
+  }
+
+  // 3. Symlink relocation guard & no-overwrite invariant (C1)
+  await writeFile(outside + '/secret.txt', 'secret')
+  await symlink(outside + '/secret.txt', root + '/sym.txt')
+  await assert.rejects(manage(lib, { op: 'rename', path: '0/sym.txt', name: 'moved.txt' }, yes))
+  await assert.rejects(manage(lib, { op: 'trash', path: '0/sym.txt' }, yes))
+  await writeFile(root + '/stay.txt', 'precious')
+  await writeFile(root + '/other.txt', 'other')
+  await assert.rejects(manage(lib, { op: 'rename', path: '0/other.txt', name: 'stay.txt' }, yes), { status: 409 })
+  assert.equal(await readFile(root + '/stay.txt', 'utf8'), 'precious')
+})
+
+// ============================================================================
+// P14: Multi-Distro Desktop Folder/Volume Validation, Media ETag Soundness
+//      & Natural Sort Total-Order Properties (Counterexamples C8, C9 & I5, I8)
+// ============================================================================
+test('P14: checkFolders/volumes invariants, media ETag mtimeMs + fast 304, and naturalKey total order', async (t) => {
+  const r = rng(1414)
+  const home = await mkdtemp('/tmp/lc-p14-home-')
+  t.after(() => rm(home, { recursive: true, force: true }))
+  await mkdir(home + '/Docs/Sub', { recursive: true })
+  await mkdir(home + '/Pics', { recursive: true })
+  await symlink(home + '/Docs', home + '/LinkDocs')
+
+  // 1. checkFolders() rejects empty, >32, overlaps, symlinks, outside-home non-mounts
+  await assert.rejects(checkFolders([], home), { status: 400 })
+  await assert.rejects(checkFolders([home + '/Docs', home + '/Docs/Sub'], home), { status: 400 })
+  await assert.rejects(checkFolders([home + '/LinkDocs'], home), { status: 400 })
+  await assert.rejects(checkFolders(['/etc'], home), { status: 400 })
+  const checked = await checkFolders([home + '/Docs', home + '/Pics'], home)
+  assert.equal(await checked.stillAvailable(), true)
+  // Replacing a shared folder with a new directory (different inode!) MUST trigger stillAvailable() === false
+  await rm(home + '/Pics', { recursive: true })
+  await mkdir(home + '/Pics')
+  assert.equal(await checked.stillAvailable(), false, 'Inode swap must invalidate stillAvailable()')
+
+  // 2. volumes() excludes EFI/BOOT/SYSTEM unmounted partitions and invalid device paths/fstypes
+  const vols = volumes([
+    { name: '/dev/sda1', type: 'part', fstype: 'vfat', size: 512000, mountpoint: null, label: 'EFI', uuid: 'u1' },
+    { name: '/dev/sda2', type: 'part', fstype: 'ext4', size: 1000000, mountpoint: '/run/media/u/Data', label: 'Data', uuid: 'u2' },
+    { name: '/dev/sda3', type: 'part', fstype: 'swap', size: 1000000, mountpoint: null, label: 'Swap', uuid: 'u3' },
+    { name: '/dev/sda4', type: 'part', fstype: 'btrfs', size: 2000000, mountpoint: null, label: 'Backup', uuid: 'u4' },
+    { name: '/dev/sda5;rm', type: 'part', fstype: 'ext4', size: 1000000, mountpoint: '/mnt/bad', label: 'Bad', uuid: 'u5' },
+  ])
+  assert.deepEqual(
+    vols.map((v) => v.id),
+    ['/dev/sda2', '/dev/sda4'],
+  )
+
+  // 3. media.mjs ETag includes mtimeMs & returns instant 304 on matching ETag, 200 on content change (C8, C9)
+  await copyFile('dist/icon-512.png', home + '/Docs/photo.png')
+  const srv = await start({ roots: [home + '/Docs'], ...(await browserConnector(home + '/mock')) })
+  t.after(() => srv.close())
+  const adminUrl = new URL(srv.url)
+  const adminPair = await httpCall(adminUrl.origin, '/api/pair', {
+    method: 'POST',
+    headers: { origin: adminUrl.origin, 'content-type': 'application/json' },
+    body: { token: adminUrl.hash.split('=')[1] },
+  })
+  const adminH = { origin: adminUrl.origin, 'content-type': 'application/json', cookie: adminPair.cookie }
+  const firstThumb = await httpCall(adminUrl.origin, '/api/thumb?path=0/photo.png', { headers: adminH })
+  assert.equal(firstThumb.status, 200)
+  const etag1 = firstThumb.headers.etag
+  assert.ok(etag1 && etag1.split('-').length >= 5, 'Media ETag must include dev, ino, mtimeMs, ctimeMs, size')
+  const reval = await httpCall(adminUrl.origin, '/api/thumb?path=0/photo.png', {
+    headers: { ...adminH, 'if-none-match': etag1 },
+  })
+  assert.equal(reval.status, 304)
+  // Large JSON response gzip negotiation check
+  for (let i = 0; i < 60; i++) await writeFile(`${home}/Docs/item_${i}.txt`, 'z')
+  const gzRes = await httpCall(adminUrl.origin, '/api/list?path=0', {
+    headers: { ...adminH, 'accept-encoding': 'gzip' },
+  })
+  assert.equal(gzRes.status, 200)
+  assert.equal(gzRes.headers['content-encoding'], 'gzip')
+
+  // 4. Client naturalKey() strict weak ordering (irreflexive, asymmetric, transitive) across 300 random ASCII names (I8)
+  function naturalKey(s) {
+    let out = ''
+    for (let i = 0; i < s.length; ) {
+      let c = s.charCodeAt(i)
+      if (c >= 48 && c <= 57) {
+        let z = i
+        while (z < s.length && s.charCodeAt(z) === 48) z++
+        let e = z
+        while (e < s.length && s.charCodeAt(e) >= 48 && s.charCodeAt(e) <= 57) e++
+        const d = e === z ? '0' : s.slice(z, e)
+        out += '\x01' + String.fromCharCode(32 + d.length) + d
+        i = e
+        continue
+      }
+      if (c >= 65 && c <= 90) c += 32
+      out += String.fromCharCode(c)
+      i++
+    }
+    return out
+  }
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+  const names = Array.from({ length: 120 }, () => {
+    const prefix = pick(r, ['IMG_', 'doc', 'file-', 'a', 'A', '00'])
+    const num = String(randInt(r, 0, 99999))
+    const suffix = pick(r, ['.jpg', '.png', '', '_1', '-02.txt'])
+    return prefix + num + suffix
+  })
+  const keys = names.map(naturalKey)
+  for (let i = 0; i < 300; i++) {
+    const a = keys[randInt(r, 0, keys.length - 1)]
+    const b = keys[randInt(r, 0, keys.length - 1)]
+    const c = keys[randInt(r, 0, keys.length - 1)]
+    assert.equal(cmp(a, a), 0)
+    assert.equal(cmp(a, b), -cmp(b, a) || 0)
+    if (cmp(a, b) < 0 && cmp(b, c) < 0) assert.equal(cmp(a, c), -1)
   }
 })

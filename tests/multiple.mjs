@@ -81,7 +81,7 @@ exec sleep 180
     await phone.goto(url)
     for (let m = 0; m < 2; m++) {
       if (m) await switcher(phone)
-      await click(phone, m ? 'laptop-connect-1' : 'laptop-connect')
+      await click(phone, m ? 'foldway-1' : 'foldway')
       const { desktop } = machines[m]
       await wait(desktop, 'Do the codes match?')
       assert.equal(
@@ -111,7 +111,7 @@ exec sleep 180
     }
     await switcher(phone)
     await phone.screenshot({ path: '.artifacts/computers.png' })
-    await click(phone, 'laptop-connect')
+    await click(phone, 'foldway')
     await wait(phone, 'Computer0.txt')
     assert.equal(await phone.getByText('Computer1.txt').count(), 0)
   }
@@ -152,7 +152,7 @@ exec sleep 180
   await phones[0].reload()
   await wait(phones[0], 'Computer1.txt')
   await switcher(phones[0])
-  await click(phones[0], 'laptop-connect')
+  await click(phones[0], 'foldway')
   await wait(phones[0], 'Computer0.txt')
   await desk.getByLabel('Allow rename, move, trash and restore').first().click()
   await desk.locator('.uploadPermission input:checked').nth(2).waitFor()
@@ -163,7 +163,7 @@ exec sleep 180
   await desk.getByRole('button', { name: 'Disconnect', exact: true }).first().click()
   await phones[0].reload()
   await wait(phones[0], 'Choose your laptop')
-  await click(phones[0], 'laptop-connect-1')
+  await click(phones[0], 'foldway-1')
   await wait(phones[0], 'Computer1.txt')
   await phones[1].reload()
   await wait(phones[1], 'Computer0.txt')

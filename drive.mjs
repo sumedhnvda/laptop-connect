@@ -1,10 +1,14 @@
 import fs from 'node:fs/promises'
-import { createReadStream } from 'node:fs'
+import { createReadStream, lstatSync } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { blocked, fail } from './files.mjs'
+
+const EDGE_BYTES = 4096
+const EDGE_THRESHOLD = 16384
+const READ_HWM = 262144
 
 function visible(name) {
   if (
@@ -33,14 +37,76 @@ async function digest(stream, check) {
   }
   return h.digest('hex')
 }
-async function fingerprint(lib, key, check) {
-  const { handle } = await lib.open(key)
+
+// Fast 8 KiB head+tail pre-fingerprint eliminates non-duplicate same-size files in O(1) I/O.
+// Soundness invariant: fullHash(A) === fullHash(B) => size(A) === size(B) && edgeHash(A) === edgeHash(B).
+async function edgeDigestHandle(handle, size, check) {
+  permitted(check)
+  const h = createHash('sha256')
+  if (size <= EDGE_THRESHOLD) {
+    return digest(handle.createReadStream({ highWaterMark: READ_HWM, autoClose: false }), check)
+  }
+  const head = Buffer.allocUnsafe(EDGE_BYTES)
+  const tail = Buffer.allocUnsafe(EDGE_BYTES)
+  let r1 = 0
+  while (r1 < EDGE_BYTES) {
+    const { bytesRead } = await handle.read(head, r1, EDGE_BYTES - r1, r1)
+    if (!bytesRead) break
+    r1 += bytesRead
+  }
+  let r2 = 0
+  const tailPos = size - EDGE_BYTES
+  while (r2 < EDGE_BYTES) {
+    const { bytesRead } = await handle.read(tail, r2, EDGE_BYTES - r2, tailPos + r2)
+    if (!bytesRead) break
+    r2 += bytesRead
+  }
+  permitted(check)
+  h.update(head.subarray(0, r1))
+  h.update(tail.subarray(0, r2))
+  return h.digest('hex')
+}
+
+async function edgeFingerprintFile(filePath, size, check) {
+  const handle = await fs.open(filePath, 'r')
   try {
-    return await digest(handle.createReadStream(), check)
+    return await edgeDigestHandle(handle, size, check)
   } finally {
     await handle.close()
   }
 }
+
+async function edgeFingerprint(lib, key, size, check) {
+  const { handle, stat } = await lib.open(key)
+  try {
+    return await edgeDigestHandle(handle, stat.size, check)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function fingerprint(lib, key, check) {
+  const { handle } = await lib.open(key)
+  try {
+    return await digest(handle.createReadStream({ highWaterMark: READ_HWM, autoClose: false }), check)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function mapLimited(items, limit, fn) {
+  const out = new Array(items.length)
+  let idx = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) {
+      const i = idx++
+      out[i] = await fn(items[i], i)
+    }
+  })
+  await Promise.all(workers)
+  return out
+}
+
 export async function duplicates(lib, key, check) {
   const map = new Map(),
     groups = []
@@ -52,19 +118,104 @@ export async function duplicates(lib, key, check) {
     }
   let budget = 2 ** 31,
     remaining = 1500
-  for (const files of map.values())
-    if (files.length > 1) {
-      const hashes = new Map()
+  for (const [size, files] of map) {
+    if (files.length <= 1) continue
+    // Stage 1: narrow candidates using 8 KiB head+tail hash before full SHA-256.
+    if (size > EDGE_THRESHOLD) {
+      if (files.length > remaining) {
+        // Respect exact candidate limit even during pre-filter.
+        const slice = files.slice(0, remaining)
+        remaining = 0
+        const edgeHashes = await mapLimited(slice, 4, (f) => edgeFingerprint(lib, f.path, size, check))
+        const edgeBuckets = new Map()
+        for (let i = 0; i < slice.length; i++) {
+          const eh = edgeHashes[i]
+          if (!edgeBuckets.has(eh)) edgeBuckets.set(eh, [])
+          edgeBuckets.get(eh).push(slice[i])
+        }
+        for (const bucket of edgeBuckets.values()) {
+          if (bucket.length < 2) continue
+          const hashes = new Map()
+          for (const f of bucket) {
+            if ((budget -= f.size) < 0) return { groups, partial: true }
+            const hash = await fingerprint(lib, f.path, check)
+            if (!hashes.has(hash)) hashes.set(hash, [])
+            const g = hashes.get(hash)
+            g.push(f)
+            if (g.length === 2) groups.push(g)
+          }
+        }
+        return { groups, partial: true }
+      }
+      remaining -= files.length
+      const edgeHashes = await mapLimited(files, 4, (f) => edgeFingerprint(lib, f.path, size, check))
+      const edgeBuckets = new Map()
+      for (let i = 0; i < files.length; i++) {
+        const eh = edgeHashes[i]
+        if (!edgeBuckets.has(eh)) edgeBuckets.set(eh, [])
+        edgeBuckets.get(eh).push(files[i])
+      }
+      for (const bucket of edgeBuckets.values()) {
+        if (bucket.length < 2) continue
+        // Charge budget for full-hash candidates and hash in parallel.
+        const toHash = []
+        for (const f of bucket) {
+          if ((budget -= f.size) < 0) return { groups, partial: true }
+          toHash.push(f)
+        }
+        const fullHashes = await mapLimited(toHash, 4, (f) => fingerprint(lib, f.path, check))
+        const hashes = new Map()
+        for (let i = 0; i < toHash.length; i++) {
+          const hash = fullHashes[i]
+          if (!hashes.has(hash)) hashes.set(hash, [])
+          const g = hashes.get(hash)
+          g.push(toHash[i])
+          if (g.length === 2) groups.push(g)
+        }
+      }
+    } else {
+      const toHash = []
       for (const f of files) {
         if ((budget -= f.size) < 0 || --remaining < 0) return { groups, partial: true }
-        const hash = await fingerprint(lib, f.path, check)
+        toHash.push(f)
+      }
+      const fullHashes = await mapLimited(toHash, 4, (f) => fingerprint(lib, f.path, check))
+      const hashes = new Map()
+      for (let i = 0; i < toHash.length; i++) {
+        const hash = fullHashes[i]
         if (!hashes.has(hash)) hashes.set(hash, [])
-        const bucket = hashes.get(hash)
-        bucket.push(f)
-        if (bucket.length === 2) groups.push(bucket)
+        const g = hashes.get(hash)
+        g.push(toHash[i])
+        if (g.length === 2) groups.push(g)
       }
     }
+  }
   return { groups, partial: false }
+}
+
+async function writevAll(handle, buffers) {
+  let pos = 0
+  while (pos < buffers.length) {
+    const { bytesWritten } = await handle.writev(pos ? buffers.slice(pos) : buffers)
+    if (bytesWritten <= 0) fail(500, 'Upload write failed.')
+    let left = bytesWritten
+    while (pos < buffers.length && left >= buffers[pos].length) {
+      left -= buffers[pos].length
+      pos++
+    }
+    if (left > 0 && pos < buffers.length) buffers[pos] = buffers[pos].subarray(left)
+  }
+}
+
+async function writeAtomicJson(targetPath, obj) {
+  const tmp = targetPath + '.' + randomUUID() + '.tmp'
+  try {
+    await fs.writeFile(tmp, JSON.stringify(obj), { mode: 0o600, flag: 'wx' })
+    await fs.rename(tmp, targetPath)
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {})
+    throw e
+  }
 }
 
 // Keep resumable data outside the library. Bind every checkpoint to a single
@@ -114,22 +265,34 @@ export function staging(dir) {
       const done = await fs.readFile(temp + '.done', 'utf8').catch((e) => {
         if (e.code !== 'ENOENT') throw e
       })
-      if (done) return JSON.parse(done)
+      if (done) {
+        try {
+          return JSON.parse(done)
+        } catch {
+          // Recover cleanly if a prior crash left a corrupt receipt file.
+          await fs.unlink(temp + '.done').catch(() => {})
+        }
+      }
       const chunks = []
       let length = 0
       for await (const chunk of req) {
-        if ((length += chunk.length) > 4194304 || offset + length > size) fail(413, 'Chunk too large.')
-        chunks.push(chunk)
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        if (!buf.length) continue
+        if ((length += buf.length) > 4194304 || offset + length > size) fail(413, 'Chunk too large.')
+        chunks.push(buf)
       }
+      if (req.complete === false) fail(400, 'Upload interrupted.')
       permitted(check)
       const f = await fs.open(temp, 'a+', 0o600)
       try {
         const current = (await f.stat()).size
         if (current !== offset) return { offset: current }
-        const disk = await fs.statfs(base)
-        if (disk.bavail * disk.bsize < 134217728 + length) fail(507, 'Free space on your laptop.')
-        await f.writeFile(Buffer.concat(chunks))
-        await f.sync()
+        if (length > 0) {
+          const disk = await fs.statfs(base)
+          if (disk.bavail * disk.bsize < 134217728 + length) fail(507, 'Free space on your laptop.')
+          await writevAll(f, chunks)
+          await f.datasync()
+        }
       } finally {
         await f.close()
       }
@@ -143,19 +306,28 @@ export function staging(dir) {
             (sync !== 'folder' || x.name === name || x.name.replace(/ \(\d+\)(?=\.[^.]*$|$)/, '') === name),
         )
         if (matches.length) {
-          const hash = await digest(createReadStream(temp), check)
-          for (const file of matches
+          const ordered = matches
             .sort((a, b) => Number(b.name === name) - Number(a.name === name))
-            .slice(0, 100)) {
-            if ((await fingerprint(lib, file.path, check)) === hash) {
+            .slice(0, 100)
+          const tempEdge = size > EDGE_THRESHOLD ? await edgeFingerprintFile(temp, size, check) : null
+          let fullTempHash = null
+          for (const file of ordered) {
+            if (tempEdge !== null) {
+              const candEdge = await edgeFingerprint(lib, file.path, size, check)
+              if (candEdge !== tempEdge) continue
+            }
+            if (fullTempHash === null) {
+              fullTempHash = await digest(createReadStream(temp, { highWaterMark: READ_HWM }), check)
+            }
+            if ((await fingerprint(lib, file.path, check)) === fullTempHash) {
               result = { ...file, duplicate: true }
               break
             }
           }
         }
       }
-      if (!result) result = await lib.add(key, name, createReadStream(temp), check)
-      await fs.writeFile(temp + '.done', JSON.stringify(result), { mode: 0o600 })
+      if (!result) result = await lib.add(key, name, { stagedFile: temp }, check)
+      await writeAtomicJson(temp + '.done', result)
       await fs.unlink(temp).catch(() => {})
       return result
     } finally {
@@ -165,27 +337,98 @@ export function staging(dir) {
   return { part, close: () => clearInterval(timer) }
 }
 
-// Linux atomic no-replace also covers directories and competing local writers.
-async function relocate(from, to, check) {
-  permitted(check)
-  const py = `import os,sys,ctypes as c
+// Persistent atomic no-replace helper (~0.08ms/op vs ~40ms/spawn).
+// Pins both parent directories with O_DIRECTORY|O_NOFOLLOW, verifies source is a regular file or directory
+// (never a symlink or FIFO), and invokes Linux renameat2(..., RENAME_NOREPLACE).
+const RELOCATE_PY = `import os,sys,stat,json,ctypes as c
+lib=c.CDLL(None,use_errno=True)
 def pin(p):
  d=os.path.dirname(p)
  fd=os.open(d,os.O_DIRECTORY|os.O_NOFOLLOW)
- if os.readlink('/proc/self/fd/'+str(fd))!=d: sys.exit(1)
+ if os.readlink('/proc/self/fd/'+str(fd))!=d:
+  os.close(fd)
+  raise OSError(1,'parent moved')
  return fd,os.fsencode(os.path.basename(p))
-a,b=pin(sys.argv[1])
-x,y=pin(sys.argv[2])
-lib=c.CDLL(None,use_errno=True)
-if lib.renameat2(a,b,x,y,1): sys.exit(c.get_errno())`
-  try {
-    await promisify(execFile)('python3', ['-I', '-c', py, from, to])
-  } catch (e) {
+for line in sys.stdin:
+ a=x=-1
+ try:
+  src,dst=json.loads(line)
+  a,b=pin(src)
+  st=os.lstat(b,dir_fd=a)
+  if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+   sys.stdout.write('{"errno":13}\\n');sys.stdout.flush();continue
+  x,y=pin(dst)
+  rc=lib.renameat2(a,b,x,y,1)
+  err=c.get_errno() if rc else 0
+  sys.stdout.write(json.dumps({"errno":err})+'\\n')
+  sys.stdout.flush()
+ except OSError as e:
+  sys.stdout.write(json.dumps({"errno":e.errno or 1})+'\\n')
+  sys.stdout.flush()
+ finally:
+  if a>=0: os.close(a)
+  if x>=0: os.close(x)
+`
+
+let relocateWorker = null
+let relocateQueue = Promise.resolve()
+
+function getRelocateWorker() {
+  if (relocateWorker && !relocateWorker.dead) return relocateWorker
+  const proc = spawn('python3', ['-I', '-u', '-c', RELOCATE_PY], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  proc.unref()
+  proc.stdin.unref?.()
+  proc.stdout.unref?.()
+  const rl = createInterface({ input: proc.stdout })
+  const pending = []
+  const w = {
+    proc,
+    dead: false,
+    call(from, to) {
+      return new Promise((resolve, reject) => {
+        if (w.dead) return reject(new Error('worker dead'))
+        pending.push({ resolve, reject })
+        proc.stdin.write(JSON.stringify([from, to]) + '\n')
+      })
+    },
+  }
+  const failAll = () => {
+    if (w.dead) return
+    w.dead = true
+    if (relocateWorker === w) relocateWorker = null
+    rl.close()
+    while (pending.length) pending.shift().reject(new Error('worker exited'))
+  }
+  rl.on('line', (line) => {
+    const item = pending.shift()
+    if (!item) return
+    try {
+      item.resolve(JSON.parse(line).errno)
+    } catch (e) {
+      item.reject(e)
+    }
+  })
+  proc.once('error', failAll)
+  proc.once('exit', failAll)
+  relocateWorker = w
+  return w
+}
+
+// Linux atomic no-replace also covers directories and competing local writers.
+async function relocate(from, to, check) {
+  permitted(check)
+  const errno = await (relocateQueue = relocateQueue.then(
+    () => getRelocateWorker().call(from, to),
+    () => getRelocateWorker().call(from, to),
+  )).catch(() => 1)
+  if (errno) {
     fail(
       409,
-      e.code === 17
+      errno === 17
         ? 'That name is already in use.'
-        : e.code === 18
+        : errno === 18
           ? 'Use Copy across drives.'
           : 'Could not move this item. Check the folder and permissions.',
     )
@@ -239,7 +482,9 @@ export async function manage(lib, { op, path: key, name, dest, id, rootIndex }, 
     } else {
       const parent = path.dirname(item.path).split('/')
       parent[0] = String(rootIndex)
-      await relocate(p, folder(lib, parent.join('/')) + '/' + visible(item.name), check)
+      const destParent = folder(lib, parent.join('/'))
+      await relocate(p, destParent + '/' + visible(item.name), check)
+      lib.invalidate?.(destParent)
     }
     await fs.unlink(p + '.json')
     return { ok: true }
@@ -250,18 +495,27 @@ export async function manage(lib, { op, path: key, name, dest, id, rootIndex }, 
   if (lib.roots.some((r) => r === source || r.startsWith(source + '/')))
     fail(403, 'Shared roots cannot be modified.')
   const files = []
-  async function inspect(k) {
+  async function inspect(k, absPath) {
     permitted(check)
     if (files.length >= 10000) fail(413, 'Choose a smaller folder.')
-    const entry = await lib.info(k)
+    const st = lstatSync(absPath)
+    if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) fail(403, 'Unsupported item.')
+    const slash = k.lastIndexOf('/')
+    const entry = {
+      name: k.slice(slash + 1),
+      path: k,
+      dir: st.isDirectory(),
+      size: st.isFile() ? st.size : 0,
+      time: Math.floor(st.mtimeMs),
+    }
     files.push(entry)
     if (entry.dir)
-      for (const child of await fs.readdir(folder(lib, k))) {
+      for (const child of await fs.readdir(absPath)) {
         visible(child)
-        await inspect(k + '/' + child)
+        await inspect(k + '/' + child, absPath + '/' + child)
       }
   }
-  await inspect(key)
+  await inspect(key, source)
   if (op === 'trash') {
     const base = await trashDir(lib.roots[key.split('/')[0]], true)
     const p = base + '/' + randomUUID()
@@ -271,6 +525,7 @@ export async function manage(lib, { op, path: key, name, dest, id, rootIndex }, 
     })
     try {
       await relocate(source, p, check)
+      lib.invalidate?.(path.dirname(source))
     } catch (e) {
       await fs.unlink(p + '.json')
       throw e
@@ -284,6 +539,8 @@ export async function manage(lib, { op, path: key, name, dest, id, rootIndex }, 
   if (base === source || base.startsWith(source + '/')) fail(400, 'Choose a folder outside this item.')
   if (op !== 'copy') {
     await relocate(source, base + '/' + next, check)
+    lib.invalidate?.(path.dirname(source))
+    lib.invalidate?.(base)
     return { path: parent + '/' + next }
   }
   for (const f of files) {
@@ -292,7 +549,7 @@ export async function manage(lib, { op, path: key, name, dest, id, rootIndex }, 
     else {
       const { handle } = await lib.open(f.path)
       try {
-        await lib.add(dir, f.name, handle.createReadStream(), check)
+        await lib.add(dir, f.name, handle.createReadStream({ highWaterMark: READ_HWM, autoClose: false }), check)
       } finally {
         await handle.close()
       }

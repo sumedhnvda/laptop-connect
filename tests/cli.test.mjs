@@ -14,7 +14,7 @@ test('headless CLI requires selected roots, checks approval, persists grants and
   await fs.mkdir(dir + '/media')
   await fs.symlink(path.resolve('node_modules'), cwd + '/node_modules')
   await fs.symlink(path.resolve('dist'), cwd + '/dist')
-  for (const f of ['cli.mjs', 'server.mjs', 'pairing.mjs', 'files.mjs', 'drive.mjs', 'media.mjs'])
+  for (const f of ['cli.mjs', 'server.mjs', 'desktop.mjs', 'pairing.mjs', 'files.mjs', 'drive.mjs', 'media.mjs'])
     await fs.copyFile(f, cwd + '/' + f)
   await fs.writeFile(
     cwd + '/bin/private-connect',

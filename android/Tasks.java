@@ -73,7 +73,9 @@ final class Tasks {
             prefs.edit().remove("r:"+id).apply();
             for(JSONObject j:records(c,"j:"))if(id.equals(j.optString("rule"))&&!"Done".equals(j.optString("state")))
                 command(c,j.getString("id"),"remove");
-            for(String k:prefs.getAll().keySet())if(k.startsWith("seen:"+id+":"))prefs.edit().remove(k).apply();
+            SharedPreferences.Editor ed=prefs.edit();
+            for(String k:prefs.getAll().keySet())if(k.startsWith("seen:"+id+":"))ed.remove(k);
+            ed.apply();
             SyncJob.schedule(c);return;
         }
         JSONObject j=new JSONObject(prefs.getString("j:"+id,""));
@@ -185,16 +187,19 @@ final class Tasks {
     }
     static JSONObject json(String target,String path,JSONObject data)throws Exception{
         HttpURLConnection h=request(target,path);
+        boolean ok=false;
         try{
             if(data!=null){
                 h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=h.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
             }
-            return reply(h);
-        }finally{h.disconnect();}
+            JSONObject res=reply(h);
+            ok=true;
+            return res;
+        }finally{if(!ok)h.disconnect();}
     }
     static void copy(Context c,JSONObject j,InputStream in,OutputStream out)throws Exception{
-        byte[] buf=new byte[131072];
+        byte[] buf=new byte[262144];
         for(int n;(n=in.read(buf))>=0;){check(c,j);out.write(buf,0,n);}
     }
     static InputStream read(Context c,JSONObject j)throws Exception{
@@ -269,11 +274,13 @@ final class Tasks {
                 check(c,j);
                 HttpURLConnection h=request(j.getString("target"),url+"&offset="+pos);
                 JSONObject result;
+                boolean ok=false;
                 try{
                     h.setDoOutput(true);h.setFixedLengthStreamingMode(length);h.setRequestProperty("Content-Type","application/octet-stream");
                     try(OutputStream out=h.getOutputStream()){out.write(buffer,0,length);}
                     result=reply(h);
-                }finally{h.disconnect();}
+                    ok=true;
+                }finally{if(!ok)h.disconnect();}
                 if(result.has("name")){
                     j.put("name",result.getString("name")).put("offset",total).put("file",result.getString("path"))
                         .put("duplicate",result.optBoolean("duplicate"));return;
@@ -314,7 +321,7 @@ final class Tasks {
         try(RandomAccessFile out=new RandomAccessFile(tmp,"rw")){
             long pos=Math.min(out.length(),j.optLong("offset"));
             out.setLength(pos);out.seek(pos);
-            byte[] buf=new byte[131072];
+            byte[] buf=new byte[262144];
             while(pos<total){
                 check(c,j);
                 long end=Math.min(total,pos+CHUNK)-1;
@@ -322,7 +329,7 @@ final class Tasks {
                     for(int n;(n=in.read(buf))>=0;){check(c,j);out.write(buf,0,n);pos+=n;}
                 }
                 if(pos!=end+1)throw new EOFException();
-                out.getFD().sync();j.put("offset",pos);save(c,j);
+                out.getChannel().force(false);j.put("offset",pos);save(c,j);
             }
         }
         check(c,j);

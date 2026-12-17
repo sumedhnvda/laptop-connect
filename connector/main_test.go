@@ -61,3 +61,43 @@ func TestPrivateLink(t *testing.T) {
 		})
 	}
 }
+
+func TestConnAuthCacheAndExpiry(t *testing.T) {
+	calls := 0
+	allow := true
+	who := func(context.Context, string) (*apitype.WhoIsResponse, error) {
+		calls++
+		if !allow {
+			return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "phone", User: 2}, UserProfile: &tailcfg.UserProfile{ID: 2}}, nil
+		}
+		return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "phone", User: 1}, UserProfile: &tailcfg.UserProfile{ID: 1}}, nil
+	}
+	h := onlyOwner(1, who, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-LC-Device") != "phone" {
+			t.Fatal("wrong X-LC-Device")
+		}
+		w.WriteHeader(200)
+	}))
+	ca := &connAuth{}
+	ctx := context.WithValue(context.Background(), connAuthKey{}, ca)
+	for i := 0; i < 20; i++ {
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/api/thumb", nil).WithContext(ctx)
+		req.Header.Set("X-LC-Device", "attacker-spoof")
+		h.ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("req %d: got %d", i, res.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 WhoIs call on cached conn, got %d", calls)
+	}
+	// Expire cache -> must re-check WhoIs and reject revoked/different user
+	ca.expires = ca.expires.Add(-whoisCacheTTL * 2)
+	allow = false
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest("GET", "/api/thumb", nil).WithContext(ctx))
+	if res.Code != 403 || calls != 2 {
+		t.Fatalf("expected 403 after TTL expiry (calls=2), got code=%d calls=%d", res.Code, calls)
+	}
+}

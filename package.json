@@ -1,6 +1,6 @@
 {
-  "name": "laptop-connect",
-  "version": "1.6.1",
+  "name": "foldway",
+  "version": "1.7.2",
   "private": true,
   "type": "module",
   "engines": {

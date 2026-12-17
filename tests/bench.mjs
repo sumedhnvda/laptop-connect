@@ -1,10 +1,16 @@
+import { browserConnector, waitForLink } from './private-browser.mjs'
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises'
 import fs from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { Readable } from 'node:stream'
 import path from 'node:path'
 import http from 'node:http'
 import { performance } from 'node:perf_hooks'
 import QRCode from 'qrcode'
 import { library } from '../files.mjs'
+import { duplicates, manage, staging } from '../drive.mjs'
 import { start } from '../server.mjs'
 
 // Reference unoptimized implementations (matching pre-optimization code) for apples-to-apples comparison.
@@ -48,6 +54,7 @@ function httpGet(urlStr, headers = {}, agent) {
 
 const root = await mkdtemp('/tmp/lc-bench-full-')
 const agent = new http.Agent({ keepAlive: true, maxSockets: 16 })
+let srv
 try {
   // Build a realistic 15,000-file laptop workspace (100 dirs x 150 files + 200 photos)
   await mkdir(root + '/Pictures', { recursive: true })
@@ -92,7 +99,7 @@ try {
   }
   const qrBefore = (performance.now() - t0) / 10
 
-  const srv = await start({ roots: [root], fixedOrigin: 'https://bench.example' })
+  srv = await start({ roots: [root], ...await browserConnector(root+'/.local/mock') })
   const u = new URL(srv.url)
   const pairRes = await fetch(u.origin + '/api/pair', {
     method: 'POST',
@@ -103,8 +110,9 @@ try {
   await fetch(u.origin + '/api/control', {
     method: 'POST',
     headers: { origin: u.origin, 'content-type': 'application/json', cookie },
-    body: JSON.stringify({ action: 'start' }),
+    body: JSON.stringify({ action: 'start',key:'private' }),
   })
+  await waitForLink(async()=> (await fetch(u.origin+'/api/control',{headers:{cookie}})).json())
   await httpGet(u.origin + '/api/control', { cookie }, agent) // warm QR cache
   t0 = performance.now()
   for (let i = 0; i < 100; i++) await httpGet(u.origin + '/api/control', { cookie }, agent)
@@ -210,18 +218,109 @@ try {
   }
   const rowRenderAfter = (performance.now() - t0) / 10
 
+  // 7. Atomic renameat2: spawning python3 per op vs persistent coprocess worker
+  await mkdir(root + '/MoveBench', { recursive: true })
+  await writeFile(root + '/MoveBench/m0.txt', 'data')
+  const legacyPy = `import os,sys,ctypes as c
+def pin(p):
+ d=os.path.dirname(p)
+ fd=os.open(d,os.O_DIRECTORY|os.O_NOFOLLOW)
+ if os.readlink('/proc/self/fd/'+str(fd))!=d: sys.exit(1)
+ return fd,os.fsencode(os.path.basename(p))
+a,b=pin(sys.argv[1])
+x,y=pin(sys.argv[2])
+lib=c.CDLL(None,use_errno=True)
+if lib.renameat2(a,b,x,y,1): sys.exit(c.get_errno())`
+  const runExec = promisify(execFile)
+  t0 = performance.now()
+  for (let i = 0; i < 6; i++) {
+    await runExec('python3', ['-I', '-c', legacyPy, `${root}/MoveBench/m${i}.txt`, `${root}/MoveBench/m${i + 1}.txt`])
+  }
+  const relocateBefore = (performance.now() - t0) / 6
+  // Warm persistent worker once
+  await manage(lib, { op: 'rename', path: '0/MoveBench/m6.txt', name: 'm7.txt' }, () => true)
+  t0 = performance.now()
+  for (let i = 7; i < 57; i++) {
+    await manage(lib, { op: 'rename', path: `0/MoveBench/m${i}.txt`, name: `m${i + 1}.txt` }, () => true)
+  }
+  const relocateAfter = (performance.now() - t0) / 50
+
+  // 8. duplicates() over 40 x 4 MiB same-size non-duplicate files (full SHA-256 vs two-stage head+tail pre-filter)
+  await mkdir(root + '/DupBench', { recursive: true })
+  const dupBuf = Buffer.alloc(4 * 1024 * 1024, 0x55)
+  for (let i = 0; i < 40; i++) {
+    dupBuf[0] = i
+    await writeFile(`${root}/DupBench/blob_${i}.bin`, dupBuf)
+  }
+  t0 = performance.now()
+  for (let i = 0; i < 40; i++) {
+    const h = createHash('sha256')
+    const fh = await fs.open(`${root}/DupBench/blob_${i}.bin`, 'r')
+    try {
+      for await (const c of fh.createReadStream()) h.update(c)
+    } finally {
+      await fh.close()
+    }
+    h.digest('hex')
+  }
+  const dupBefore = performance.now() - t0
+  t0 = performance.now()
+  const dupRes = await duplicates(lib, '0/DupBench', () => true)
+  const dupAfter = performance.now() - t0
+  if (dupRes.groups.length !== 0) throw new Error('Expected 0 duplicate groups')
+
+  // 9. Resumable upload finalization of a 32 MiB staged file (full re-stream+fsync vs O(1) same-FS hardlink)
+  const stageDir = root + '/.stage-bench'
+  const parts = staging(stageDir)
+  const bigBuf = Buffer.alloc(32 * 1024 * 1024, 0x22)
+  await mkdir(root + '/PubBench', { recursive: true })
+  await writeFile(root + '/PubBench/src.bin', bigBuf)
+  t0 = performance.now()
+  await lib.add('0/PubBench', 'streamed.bin', (await fs.open(root + '/PubBench/src.bin', 'r')).createReadStream(), () => true)
+  const publishBefore = performance.now() - t0
+  await writeFile(root + '/PubBench/staged.bin', bigBuf)
+  t0 = performance.now()
+  await lib.add('0/PubBench', 'linked.bin', { stagedFile: root + '/PubBench/staged.bin' }, () => true)
+  const publishAfter = performance.now() - t0
+  parts.close()
+
+  // 10. Media thumbnail revalidation (sharp decode vs instant 304 ETag match)
+  const thumb1 = await httpGet(u.origin + '/api/thumb?path=0/Pictures/IMG_0.png', { cookie }, agent)
+  if (thumb1.status !== 200 || !thumb1.headers.etag) throw new Error('Thumb failed: ' + thumb1.status)
+  t0 = performance.now()
+  for (let i = 1; i <= 5; i++) {
+    await httpGet(u.origin + `/api/thumb?path=0/Pictures/IMG_${i}.png`, { cookie }, agent)
+  }
+  const thumbDecode = (performance.now() - t0) / 5
+  t0 = performance.now()
+  for (let i = 0; i < 100; i++) {
+    await httpGet(u.origin + '/api/thumb?path=0/Pictures/IMG_0.png', { cookie, 'if-none-match': thumb1.headers.etag }, agent)
+  }
+  const thumbReval = (performance.now() - t0) / 100
+
+  // 11. /api/list gzip bandwidth savings on 2,500-file media scan
+  const listRaw = await httpGet(u.origin + '/api/list?path=0&filter=media', { cookie }, agent)
+  const listGz = await httpGet(u.origin + '/api/list?path=0&filter=media', { cookie, 'accept-encoding': 'gzip' }, agent)
+
   srv.close()
   agent.destroy()
 
   const results = [
-    { name: 'Search 15.2k files', before: +searchBefore.toFixed(2), after: +searchAfter.toFixed(3), speedup: +(searchBefore / searchAfter).toFixed(1) },
+    { name: 'Search 15.2k files (zero-staleness)', before: +searchBefore.toFixed(2), after: +searchAfter.toFixed(3), speedup: +(searchBefore / searchAfter).toFixed(1) },
     { name: 'Media scan 15.2k files', before: +searchBefore.toFixed(2), after: +mediaAfter.toFixed(3), speedup: +(searchBefore / mediaAfter).toFixed(1) },
     { name: '/api/control QR poll', before: +qrBefore.toFixed(2), after: +qrAfter.toFixed(3), speedup: +(qrBefore / qrAfter).toFixed(1) },
+    { name: 'Atomic relocate (renameat2)', before: +relocateBefore.toFixed(2), after: +relocateAfter.toFixed(3), speedup: +(relocateBefore / relocateAfter).toFixed(1) },
+    { name: 'Duplicates scan (160 MiB non-dups)', before: +dupBefore.toFixed(2), after: +dupAfter.toFixed(3), speedup: +(dupBefore / dupAfter).toFixed(1) },
+    { name: 'Upload finalize 32 MiB (hardlink)', before: +publishBefore.toFixed(2), after: +publishAfter.toFixed(3), speedup: +(publishBefore / publishAfter).toFixed(1) },
+    { name: 'Thumbnail ETag 304 vs decode', before: +thumbDecode.toFixed(2), after: +thumbReval.toFixed(3), speedup: +(thumbDecode / thumbReval).toFixed(1) },
     { name: 'Client sort 2.5k items', before: +sortBefore.toFixed(2), after: +sortAfter.toFixed(3), speedup: +(sortBefore / sortAfter).toFixed(1) },
     { name: 'Row kind()+date() x2.5k', before: +rowRenderBefore.toFixed(2), after: +rowRenderAfter.toFixed(3), speedup: +(rowRenderBefore / rowRenderAfter).toFixed(1) },
     { name: 'Static app.js (304/gzip)', before: +staticBefore.toFixed(3), after: +staticAfter.toFixed(3), gzipBytes: firstApp.bytes },
+    { name: 'API /list gzip payload', rawBytes: listRaw.bytes, gzipBytes: listGz.bytes, compressionRatio: +(listRaw.bytes / listGz.bytes).toFixed(1) },
   ]
   console.log(JSON.stringify(results, null, 2))
 } finally {
+  srv?.close()
+  agent.destroy()
   await rm(root, { recursive: true, force: true })
 }

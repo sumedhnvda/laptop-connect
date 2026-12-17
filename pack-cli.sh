@@ -8,10 +8,10 @@ test -x bin/private-connect && test -s dist/app.js
 mkdir -p .artifacts
 tmp="$(mktemp -d .artifacts/server.XXXXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
-name="Laptop-Connect-CLI-1.6.1-linux-$arch"
+name="Foldway-CLI-1.7.2-linux-$arch"
 out="$tmp/$name"
 mkdir -p "$out/bin"
-cp -r dist cli.mjs drive.mjs pairing.mjs server.mjs files.mjs media.mjs package-lock.json CLI.md "$out/"
+cp -r dist cli.mjs drive.mjs desktop.mjs pairing.mjs server.mjs files.mjs media.mjs package-lock.json CLI.md "$out/"
 cp bin/private-connect "$out/bin/"
 node --input-type=module - "$out" <<'JS'
 import fs from 'node:fs'
@@ -28,13 +28,13 @@ fs.writeFileSync(folder+'/package-lock.json',JSON.stringify(lock))
 fs.writeFileSync(folder+'/package.json',JSON.stringify(pkg))
 JS
 npm install --prefix "$out" --omit=dev --prefer-offline --no-audit --no-fund
-cat > "$out/laptop-connect-cli" <<'LAUNCH'
+cat > "$out/foldway-cli" <<'LAUNCH'
 #!/usr/bin/env bash
 set -eu
 root="$(dirname "$(readlink -f "$0")")"
 exec node "$root/cli.mjs" "$@"
 LAUNCH
-chmod +x "$out/laptop-connect-cli"
-"$out/laptop-connect-cli" --help >/dev/null
-tar -czf "$name.tar.gz" -C "$tmp" "$name"
+chmod +x "$out/foldway-cli"
+"$out/foldway-cli" --help >/dev/null
+tar --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" -C "$tmp" "$name"
 sha256sum "$name.tar.gz"

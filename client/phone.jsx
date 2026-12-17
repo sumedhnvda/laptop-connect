@@ -237,14 +237,14 @@ export function Phone({ Browser, web = false }) {
     if (web)
       return [
         'Pair this browser',
-        'Request access and approve this phone on your laptop. Keep Laptop Connect open on both devices.',
+        'Request access and approve this phone on your laptop. Keep Foldway open on both devices.',
       ]
     if (ready && choices.length)
       return ['Choose your laptop', 'Select a computer to open its files or send something to it.']
     if (ready)
       return [
         'Looking for your laptop…',
-        'Open Laptop Connect on your laptop and select Connect Android. Sign in with the account below.',
+        'Open Foldway on your laptop and select Connect Android. Sign in with the account below.',
       ]
     if (phase === 'joining')
       return network.login
@@ -256,7 +256,7 @@ export function Phone({ Browser, web = false }) {
     if (phase === 'error') return ['Let’s try again', 'Check your internet connection and sign in again.']
     return [
       'Your laptop, on your phone',
-      'Open Laptop Connect on your laptop and choose Connect Android. We’ll use your personal Tailscale account to find it privately.',
+      'Open Foldway on your laptop and choose Connect Android. We’ll use your personal Tailscale account to find it privately.',
     ]
   }
   const [title, description] = instructions()
@@ -300,25 +300,33 @@ export function Phone({ Browser, web = false }) {
               Opening your laptop…
             </div>
           )}
-          {choices.map(({ id, name, online }) => (
-            <button
-              key={id}
-              className="light laptopChoice"
-              aria-label={name}
-              disabled={busy}
-              onClick={() => select(id)}
-            >
-              <Laptop />
-              <span>
-                <b>{localStorage.getItem('lc.host.' + id) || name}</b>
-                <small>
-                  {localStorage.getItem('lc.host.' + id) ? name + ' · ' : ''}
-                  {online === false ? 'Offline' : 'Available'}
-                </small>
-              </span>
-              <ChevronRight />
-            </button>
-          ))}
+          {choices
+            .map(({ id, name, online }) => ({
+              id,
+              name: name
+                .replace(/^laptop-connect(?=-|$)/, 'foldway')
+                .replace(/^lc-server-/, 'foldway-server-'),
+              online,
+            }))
+            .map(({ id, name, online }) => (
+              <button
+                key={id}
+                className="light laptopChoice"
+                aria-label={name}
+                disabled={busy}
+                onClick={() => select(id)}
+              >
+                <Laptop />
+                <span>
+                  <b>{localStorage.getItem('lc.host.' + id) || name}</b>
+                  <small>
+                    {localStorage.getItem('lc.host.' + id) ? name + ' · ' : ''}
+                    {online === false ? 'Offline' : 'Available'}
+                  </small>
+                </span>
+                <ChevronRight />
+              </button>
+            ))}
           {!choices.length && (
             <div className="account">
               <LoaderCircle size={17} className="spin" />

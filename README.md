@@ -1,40 +1,20 @@
-# Laptop Connect
+# Foldway
 
-Browse your Fedora laptop from a phone over Wi-Fi or mobile data. The laptop serves the files. Your phone can open a preview or download a copy. Approved phones can also upload files and create folders. A separate grant permits moving and renaming items and sending them to trash. Phones have no shell access and cannot permanently empty trash.
+Browse your Linux computer from Android or a phone browser over Wi-Fi or mobile data. Your Linux machine serves the files directly over Tailscale—no cloud storage bucket or Foldway backend. Approved phones can also upload files, create folders, and (with a separate grant) rename, move, or trash items. Phones have no shell access and cannot permanently empty trash.
 
-<p>
-  <img src="docs/desktop.png" width="67%" alt="Desktop sharing settings with a generated sample folder">
-  <img src="docs/documents.png" width="24%" alt="Mobile browser showing the sample documents">
-</p>
-
-## Inside the project
-
-The desktop service runs on the computer that holds the files. React provides the desktop and mobile interfaces. The Android app uses a WebView with a Java bridge for native file handling, transfers and scheduled backups. A Go connector handles private networking. A CLI supports headless machines.
-
-This source release includes the service, application, connector and tests. Build the Android preview locally using the instructions below. The screenshots use generated sample files.
-
-### Try the local tests
-
-With Node.js 24 and Chrome installed, run the following from the repository root. The browser test starts a temporary service for a sample library and closes it afterwards.
-
-```sh
-npm ci
-npm run build
-npm test
-npm run test:browser
-```
+Works on **Ubuntu, Debian, Fedora, Arch, Mint, Pop!_OS, openSUSE, and other Linux desktops**, plus headless Linux servers and VMs.
 
 [How the service runs on each owner’s laptop](ARCHITECTURE.md)
 
 ## Linux servers and VMs
 
-See [the CLI guide](CLI.md) for headless operation, login from a phone, explicit shared folders, named servers and optional systemd startup. The desktop installer also installs the CLI. Run `laptop-connect-cli --desktop status` to manage an existing desktop installation.
+See [the CLI guide](CLI.md) for headless operation, login from a phone, explicit shared folders, named servers and optional systemd startup. The desktop installer also installs the CLI. Run `foldway-cli --desktop status` to manage an existing desktop installation.
 
 ## Pair Android
 
-1. Build and install the Laptop Connect preview APK on an ARM64 Android phone. Open **Laptop Connect** from Fedora’s Applications menu. Use **Browse files** to preview what will be shared. The default library includes your home folder. Use **Add folder** for a mounted drive before sharing.
+1. Install the Foldway preview APK on an ARM64 Android phone. Open **Foldway** from your Linux Applications menu (or run `~/.local/bin/foldway`). Check **Shared folders**. Home is selected by default. Choose **Edit folders** to replace it or add a drive.
 2. Choose **Connect Android**. On first use, select **Sign in to Tailscale** and approve your personal account in the browser. The laptop detects completion and displays the account and laptop name.
-3. On Android open **Laptop Connect → Connect to laptop**. Sign in with the same personal account. Close the sign-in tab when finished. Select your laptop from the list.
+3. On Android open **Foldway → Connect to laptop**. Sign in with the same personal account. Close the sign-in tab when finished. Select your laptop from the list.
 4. Compare the two six-digit codes. If they match and you started the request, choose **Approve phone** on the laptop. Files open automatically. Decline unexpected requests. A request expires after three minutes.
 
 The Android app includes the private connector. You can skip installing the standalone Tailscale app, changing DNS settings and entering network addresses. **Use a different account** signs out the embedded phone connector. Tailscale and your identity provider handle sign-in. The app never asks for your account password.
@@ -43,20 +23,26 @@ The Android app includes the private connector. You can skip installing the stan
 
 Choose **iPhone or browser** on the laptop. **Get Tailscale on my phone** shows a download QR code. Install Tailscale on the phone, connect with your own account and select **I have Tailscale** on the laptop. Choose **Start sharing** and sign in using that same account. If prompted, approve private browser access. Some networks require the owner to enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). The hostname can appear in certificate transparency logs. The laptop checks for approval automatically.
 
-Scan the pairing QR with your phone camera. It expires after five minutes or one successful pairing. Keep it private. Use Safari’s **Share → Add to Home Screen** or the equivalent Chrome menu. If the installed web app needs access again, choose **Request access** and approve matching codes on the laptop. Keep the Tailscale app connected for private browser access.
+Scan the pairing QR with your phone camera. **Copy browser pairing link** copies that same invitation if you cannot scan the code. Android app pairing does not use this link. It expires after five minutes or one successful pairing. Keep it private. Use Safari’s **Share → Add to Home Screen** or the equivalent Chrome menu. If the installed web app needs access again, choose **Request access** and approve matching codes on the laptop. Keep the Tailscale app connected for private browser access.
+
+## Edit folders and drives
+
+Open **Edit folders** or **Add folder or drive** while connected or before sharing. Use the pencil to replace Home, or remove Home and add individual folders. Select a folder with the Linux picker or type its absolute path. Keep at least one folder. Overlapping parent and child folders cannot be shared separately.
+
+Linux lists supported data drives under **Drives**. Select **Mount** for an unmounted drive and approve any Linux prompt. Mounting alone does not share the drive. Choose **Add drive** for the whole volume or **Choose folder** for a subfolder. Unlock encrypted drives in Files first. Use **Refresh drives** after plugging in a disk.
+
+**Review changes** shows the new list. Cancel keeps the existing pairing. **Save and stop sharing** disconnects phones and clears their approvals. Start sharing and pair again to approve the new selection. Removing a shared folder never removes its files. Your selection persists across restarts. If a saved location is missing, reconnect it and save again or edit the list. Approvals for drives outside Home last only for the current session. Explicit server roots and LC_ROOTS remain managed through their configuration.
 
 ## Later visits
 
-Keep the laptop awake, signed in and online. Closing the laptop window leaves the service running. Private pairings last up to 30 days for the same device, connection type and folders. Temporary extra drives limit pairing to this session. Use **Resume sharing at login** to restart sharing automatically after signing in to Fedora. Otherwise open Laptop Connect and choose **Start sharing**.
+Keep the laptop awake, signed in and online. Closing the laptop window leaves the service running. Private pairings last up to 30 days for the same device, connection type and folders. Temporary extra drives limit pairing to this session. Use **Resume sharing at login** to restart sharing automatically after signing in to Fedora. Otherwise open Foldway and choose **Start sharing**.
 
 **Disconnect** revokes one phone. **Stop sharing** revokes every phone and closes the connection. Switch between Android and browser modes by stopping sharing first. Each mode uses the owner’s personal network. Eligible personal use can be free under [Tailscale’s plans](https://tailscale.com/pricing). Internet access, mobile data and any applicable provider charges remain with each owner.
 
-**Quick link** is for testing. It uses a temporary [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Cloudflare handles HTTPS traffic and the public address changes when sharing restarts. Pairing is required but there is no Tailscale account check. Use a private connection for video and large files. Review [Cloudflare’s routing restrictions](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/).
-
 ## Send files to a laptop
 
-- On the laptop, select **Allow uploads and new folders** when approving the phone or enable it later under **Paired devices**. Each phone has its own setting at each laptop. Phone access starts read-only. Temporary and custom public links stay read-only.
-- In the phone app, open a folder and tap **Upload → Choose files**. Android also supports **Share → Laptop Connect** from other apps. Shared links or text are saved as a text file. Add or remove items, check the destination laptop and folder, then tap **Upload**. On Android check **Transfers** for progress. In the browser keep the tab open during an upload.
+- On the laptop, select **Allow uploads and new folders** when approving the phone or enable it later under **Paired devices**. Each phone has its own setting at each laptop. Phone access starts read-only.
+- In the phone app, open a folder and tap **Upload → Choose files**. Android also supports **Share → Foldway** from other apps. Shared links or text are saved as a text file. Add or remove items, check the destination laptop and folder, then tap **Upload**. On Android check **Transfers** for progress. In the browser keep the tab open during an upload.
 - Use **New folder** in the upload window to create and enter a folder. When names collide, the app adds a number and keeps both files. Uploads go to visible shared folders on writable filesystems with hard-link support. Leave at least 128 MiB free. Cancelling a batch keeps completed copies.
 - On Android tap the laptop name at the top right and choose **Switch laptop**, or tap **Switch** in the upload window. Sign in to each laptop under the same Tailscale account. Pair each phone with each laptop individually. Phones remember their most recent destination and can switch without signing out. Recent files, stars and playback positions are kept per laptop. Private browser access uses a separate address for each laptop.
 - A laptop can serve multiple paired phones at the same time. Approve one new phone at a time. Disconnecting one phone on a laptop leaves all other pairings alone.
@@ -70,6 +56,10 @@ Keep the laptop awake, signed in and online. Closing the laptop window leaves th
 - **Manage item** offers copy with upload access and rename, move and trash with separate management access. Enable that permission under **Phone access** on the desktop. Protected or hidden contents prevent folder operations. Folder copies have a 10,000-entry limit. Interrupted directory copies may leave completed files. Trash is private to each shared root, stays on disk and has no automatic expiry. Restore under **Devices → Trash**. Permanent deletion requires the local owner.
 - **Devices → Search all laptops** searches names across available paired laptops and servers on Android. Open a result to switch computers. **Send to device** posts a reference to an existing shared file in a paired device's inbox. To send from phone to phone, upload to their common laptop and choose **Send** on the finished transfer. Other paired devices with access to the same library can already browse the underlying file. Laptop-to-laptop copies travel in chunks through the Android app. They use the phone's connection.
 - **Inbox** file references last up to 24 hours while the server stays running and the file remains at its path.
+
+## Preview video and PDFs
+
+Drag the video timeline to check a frame and its timestamp. Release to seek. Linux generates small WebP previews on demand with FFmpeg. A missing decoder leaves the timestamp and seeking available. The player supports play, pause, ten-second skips, mute and fullscreen. Use the continuous PDF reader to scroll between pages, jump to adjacent pages, zoom and return to fit width.
 
 ## Browse
 
@@ -87,12 +77,10 @@ Keep the laptop awake, signed in and online. Closing the laptop window leaves th
 The launcher starts the service on demand. Automatic sharing is off until you explicitly opt in after pairing. These commands run as your own user.
 
 ```sh
-~/.local/bin/laptop-connect
+~/.local/bin/foldway
 systemctl --user status laptop-connect.service
-~/.local/bin/laptop-connect stop
+~/.local/bin/foldway stop
 ```
-
-If Quick link cannot establish a tunnel, make sure it is online and outgoing connections to Cloudflare are allowed. The app retries startup once. A phone that reports an expired link needs a new pairing code. If an old home-screen shortcut stops working, open the current URL from the laptop.
 
 To change the default library, create `~/.config/laptop-connect/settings`. Use absolute paths separated by colons. The first folder becomes Home. The remaining folders appear in Quick access. After changing settings, stop the service and reopen the app.
 
@@ -100,25 +88,15 @@ To change the default library, create `~/.config/laptop-connect/settings`. Use a
 LC_ROOTS="/home/yourname/Documents:/home/yourname/Work"
 ```
 
-### Optional fixed address
-
-For a durable shortcut you can configure your own HTTPS reverse proxy on a dedicated hostname under your control. Route only the phone endpoint at `http://127.0.0.1:42732`, preserving its public Host header and disabling caching. Keep the laptop management endpoint at `127.0.0.1:42731` private. Set the following variable in the same settings file, substituting the actual origin without a trailing slash.
-
-```ini
-LC_ORIGIN=https://files.example.com
-```
-
-This replaces both built-in connectors. It uses local phone pairing without the Tailscale identity check. Manage the external tunnel separately. **Stop sharing** revokes sessions and rejects phone requests. When sharing resumes, pair again at the same address. No fixed hostname or external account is configured by the installer.
-
 ## Source and verification
 
-The installer builds the private connector with Go, downloading a checksum-verified toolchain locally if needed. The installer targets Fedora x86-64 with Node.js 24, npm, systemd user services, GTK 4 via Python GObject, curl and Chrome or the system browser. It downloads and checksum-verifies the pinned cloudflared binary. It builds a separate installation under `~/.local/share/laptop-connect` and replaces the current service on reinstall.
+The installer builds the private connector with Go, downloading a checksum-verified toolchain locally if needed. It supports Linux x86-64 desktops (Ubuntu, Debian, Fedora, Arch, Mint, Pop!_OS, openSUSE, and others) with Node.js 22.14+, npm, Python 3, curl, and any desktop browser (Chrome, Chromium, Brave, or `xdg-open`). Folder picking automatically uses GTK 4/3 (XDG Desktop Portal), `zenity`, `kdialog`, or `yad`, and systemd user services are used when available with a standalone fallback otherwise. It installs under `~/.local/share/laptop-connect` and replaces the current service on reinstall.
 
 ```sh
 ./install.sh
 ```
 
-To develop without installation, run the installer once to fetch the tunnel binary or supply your own compatible executable at `bin/cloudflared`. Stop the installed service before using the default development ports. The console prints a private local management link. Keep that link on your laptop.
+To develop without installation, run `./connector/build.sh` first. Stop the installed service before using the default development ports. The console prints a private local management link. Keep that link on your laptop.
 
 ```sh
 npm ci
@@ -131,10 +109,12 @@ node tests/media.mjs
 npm start
 ```
 
-To build the Android preview on Linux x86-64, use JDK 21, the Android SDK platform android-37.0, build tools 37.0.0, Android NDK r29 and zip. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME to the corresponding directories. Run `npm ci`, `./connector/build.sh` and `./android/build.sh`. The default output is `.artifacts/Laptop-Connect.apk` for ARM64 Android 8 or newer with a current WebView. Use `ABI=x86_64 ./android/build.sh` for an emulator. Each checkout generates a local development signing key. Keep that key private and use a dedicated protected release key before publishing builds.
+To build the Android preview on Linux x86-64, use JDK 21, the Android SDK platform android-37.0, build tools 37.0.0, Android NDK r29 and zip. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME to the corresponding directories. Run `npm ci`, `./connector/build.sh` and `./android/build.sh`. The default output is `.artifacts/Foldway.apk` for ARM64 Android 8 or newer with a current WebView. Use `ABI=x86_64 ./android/build.sh` for an emulator. Each checkout generates a local development signing key. Keep that key private and use a dedicated protected release key before publishing builds.
 
 The setup test uses Chrome with generated files, a simulated provider, and the real laptop service and phone bridge. It covers matching codes, cancellation, refusal, approval, reconnect, revocation and browser access. It does not sign in to an account or verify a public network path.
 
-Build the private connector independently with ./connector/build.sh. The browser and media tests use isolated, generated files. The media test runs locally. Set `OFFICE=1` with python-docx and openpyxl installed to test Office previews. Set `REMOTE=1` for the document browser test to run its flow over a live temporary Cloudflare tunnel using only the generated test folder. The remote test closes its tunnel afterward.
+Build the private connector independently with ./connector/build.sh. The browser and media tests use isolated, generated files. The media test runs locally. Set `OFFICE=1` with python-docx and openpyxl installed to test Office previews.
 
-The design follows the [T3 remote access model](https://t3.codes/docs/remote-access) of a computer serving a remote client. Laptop Connect is independent of T3 and does not use your T3 account or T3 relay.
+## Android distribution
+
+The default build uses a development key to preserve local preview upgrades. For distribution, provide a separate keystore outside the project. Set `FOLDWAY_KEYSTORE` and `FOLDWAY_KEY_ALIAS` and supply `FOLDWAY_STORE_PASSWORD` and `FOLDWAY_KEY_PASSWORD` through the release environment. Run `FOLDWAY_BUILD=release ./android/build.sh`. The build produces `.artifacts/Foldway-release.apk` and fails if release credentials are absent. Keep an offline backup of the release key. An APK signed with a different key will not install over the preview.

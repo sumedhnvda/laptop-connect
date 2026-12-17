@@ -20,7 +20,6 @@ const blockedPattern =
 const skipDirs = new Set(['node_modules', '__pycache__', '.venv', '.next', 'venv', 'target'])
 const priorityMediaDir = /^(pictures|videos|downloads|recordings|dcim)$/i
 const MAX_DIR_CACHE = 4096
-const STAT_FRESH_MS = 2000
 
 function truncateUtf8(str, maxBytes) {
   if (maxBytes <= 0) return ''
@@ -173,8 +172,7 @@ export async function library(paths) {
     }
   }
 
-  function statEntry(e, now) {
-    if (e.statAt && now - e.statAt < STAT_FRESH_MS) return e.valid
+  function statEntry(e) {
     try {
       const st = lstatSync(e.filename)
       if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) {
@@ -189,8 +187,12 @@ export async function library(paths) {
     } catch {
       e.valid = false
     }
-    e.statAt = now
     return e.valid
+  }
+
+  function invalidate(dir) {
+    if (typeof dir === 'string') dirCache.delete(dir)
+    else dirCache.clear()
   }
 
   function readDirCached(dir) {
@@ -201,7 +203,13 @@ export async function library(paths) {
       throw err
     }
     const cached = dirCache.get(dir)
-    if (cached && cached.mtimeMs === dirStat.mtimeMs && cached.ctimeMs === dirStat.ctimeMs) {
+    if (
+      cached &&
+      cached.mtimeMs === dirStat.mtimeMs &&
+      cached.ctimeMs === dirStat.ctimeMs &&
+      cached.ino === dirStat.ino &&
+      cached.nlink === dirStat.nlink
+    ) {
       // Promote LRU
       dirCache.delete(dir)
       dirCache.set(dir, cached)
@@ -236,7 +244,6 @@ export async function library(paths) {
         mediaKind,
         size: 0,
         time: 0,
-        statAt: 0,
         valid: true,
       }
       entries.push(entry)
@@ -247,6 +254,8 @@ export async function library(paths) {
     const snapshot = {
       mtimeMs: dirStat.mtimeMs,
       ctimeMs: dirStat.ctimeMs,
+      ino: dirStat.ino,
+      nlink: dirStat.nlink,
       rawCount: dirents.length,
       entries,
       subdirs,
@@ -308,7 +317,6 @@ export async function library(paths) {
       const snap = readDirCached(target)
       const results = []
       let skipped = 0
-      const now = Date.now()
       for (let i = 0; i < snap.entries.length; i++) {
         if (signal?.aborted) return { results, partial: true, skipped }
         const e = snap.entries[i]
@@ -321,7 +329,6 @@ export async function library(paths) {
           e.isFile = st.isFile()
           e.size = e.isFile ? st.size : 0
           e.time = Math.floor(st.mtimeMs)
-          e.statAt = now
           results.push({
             name: e.name,
             path: key + '/' + e.name,
@@ -410,7 +417,7 @@ export async function library(paths) {
         if (!hidden && e.hidden) continue
         if (query && !e.lower.includes(query)) continue
         if (mediaOnly && filter !== 'media' && e.mediaKind !== filter) continue
-        if (!statEntry(e, now)) {
+        if (!statEntry(e)) {
           skipped++
           continue
         }
@@ -472,54 +479,84 @@ export async function library(paths) {
         await fs.mkdir(base + '/' + name, { mode: 0o700 })
         return { path: key + '/' + name, name, dir: true }
       }
-      const temp = base + '/.lc-part-' + randomUUID()
-      const handle = await fs.open(temp, 'wx', 0o600)
-      tmp = temp
       let size = 0
-      try {
-        let checkAt = 0
-        const WRITE_FLUSH = 262144
-        const MAX_IOV = 256
-        let pending = []
-        let pendingBytes = 0
-        async function flush() {
-          if (!pendingBytes) return
-          if (!allowed()) fail(403, 'Upload access is unavailable.')
-          const batch = pending
-          pending = []
-          pendingBytes = 0
-          let pos = 0
-          while (pos < batch.length) {
-            const { bytesWritten } = await handle.writev(pos ? batch.slice(pos) : batch)
-            if (bytesWritten <= 0) fail(500, 'Upload write failed.')
-            let left = bytesWritten
-            while (pos < batch.length && left >= batch[pos].length) {
-              left -= batch[pos].length
-              pos++
+      let publishSource = null
+      if (source && typeof source === 'object' && typeof source.stagedFile === 'string') {
+        const st = await fs.lstat(source.stagedFile)
+        if (!st.isFile()) fail(400, 'Invalid staged file.')
+        size = st.size
+        const dirSt = await dir.stat()
+        if (st.dev === dirSt.dev) {
+          // Same filesystem: publish directly via O(1) hardlink (no second copy or fsync).
+          await fs.chmod(source.stagedFile, 0o600)
+          publishSource = source.stagedFile
+        } else {
+          // Cross-filesystem: use kernel copy_file_range / FICLONE reflink into exclusive temp file.
+          const disk = await fs.statfs(base)
+          if (disk.bavail * disk.bsize < 128 * 1024 * 1024 + size)
+            fail(507, 'Free some space on the laptop and retry.')
+          const temp = base + '/.lc-part-' + randomUUID()
+          tmp = temp
+          await fs.copyFile(source.stagedFile, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+          await fs.chmod(temp, 0o600)
+          const h = await fs.open(temp, 'r+')
+          try {
+            await h.datasync()
+          } finally {
+            await h.close()
+          }
+          publishSource = temp
+        }
+      } else {
+        const temp = base + '/.lc-part-' + randomUUID()
+        const handle = await fs.open(temp, 'wx', 0o600)
+        tmp = temp
+        publishSource = temp
+        try {
+          let checkAt = 0
+          const WRITE_FLUSH = 262144
+          const MAX_IOV = 256
+          let pending = []
+          let pendingBytes = 0
+          async function flush() {
+            if (!pendingBytes) return
+            if (!allowed()) fail(403, 'Upload access is unavailable.')
+            const batch = pending
+            pending = []
+            pendingBytes = 0
+            let pos = 0
+            while (pos < batch.length) {
+              const { bytesWritten } = await handle.writev(pos ? batch.slice(pos) : batch)
+              if (bytesWritten <= 0) fail(500, 'Upload write failed.')
+              let left = bytesWritten
+              while (pos < batch.length && left >= batch[pos].length) {
+                left -= batch[pos].length
+                pos++
+              }
+              if (left > 0 && pos < batch.length) batch[pos] = batch[pos].subarray(left)
             }
-            if (left > 0 && pos < batch.length) batch[pos] = batch[pos].subarray(left)
           }
-        }
-        for await (const chunk of source) {
-          if (!allowed()) fail(403, 'Upload access is unavailable.')
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-          if (!buf.length) continue
-          if (size >= checkAt) {
-            const disk = await fs.statfs(base)
-            if (disk.bavail * disk.bsize < 128 * 1024 * 1024)
-              fail(507, 'Free some space on the laptop and retry.')
-            checkAt = size + 8 * 1024 * 1024
+          for await (const chunk of source) {
+            if (!allowed()) fail(403, 'Upload access is unavailable.')
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            if (!buf.length) continue
+            if (size >= checkAt) {
+              const disk = await fs.statfs(base)
+              if (disk.bavail * disk.bsize < 128 * 1024 * 1024)
+                fail(507, 'Free some space on the laptop and retry.')
+              checkAt = size + 8 * 1024 * 1024
+            }
+            pending.push(buf)
+            pendingBytes += buf.length
+            size += buf.length
+            if (pendingBytes >= WRITE_FLUSH || pending.length >= MAX_IOV) await flush()
           }
-          pending.push(buf)
-          pendingBytes += buf.length
-          size += buf.length
-          if (pendingBytes >= WRITE_FLUSH || pending.length >= MAX_IOV) await flush()
+          if (source.complete === false) fail(400, 'Upload interrupted.')
+          await flush()
+          await handle.datasync()
+        } finally {
+          await handle.close()
         }
-        if (source.complete === false) fail(400, 'Upload interrupted.')
-        await flush()
-        await handle.sync()
-      } finally {
-        await handle.close()
       }
       let taken = null
       for (let n = 0; n < 1000; n++) {
@@ -527,7 +564,7 @@ export async function library(paths) {
         if (taken && taken.has(next)) continue
         await check()
         try {
-          await fs.link(tmp, base + '/' + next)
+          await fs.link(publishSource, base + '/' + next)
           return { name: next, path: key + '/' + next, dir: false, size }
         } catch (e) {
           if (e.code !== 'EEXIST') throw e
@@ -548,7 +585,7 @@ export async function library(paths) {
       dirCache.delete(target)
     }
   }
-  return { places, roots, info, list, open, add, resolveSync }
+  return { places, roots, info, list, open, add, resolveSync, invalidate }
 }
 
 export async function sendFile(lib, key, action, req, res) {

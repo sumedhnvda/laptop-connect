@@ -75,7 +75,7 @@ public final class MainActivity extends Activity {
         manager.registerDefaultNetworkCallback(changes);
         String[] result = startClient(getNoBackupFilesDir().getAbsolutePath()).split(" ");
         if (result.length != 2) {
-            message("Couldn't open Laptop Connect. Close the app and try again.");
+            message("Couldn't open Foldway. Close the app and try again.");
             finish();
             return;
         }
@@ -217,7 +217,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         manager.unregisterNetworkCallback(changes);
-
+        
         if (web != null) web.destroy();
         super.onDestroy();
     }

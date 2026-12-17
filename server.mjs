@@ -1,3 +1,4 @@
+import { checkFolders, chooseFolder, drives, mountDrive, personal, saveSelection } from './desktop.mjs'
 import { staging, manage, trashList, duplicates } from './drive.mjs'
 import { pairedDevices } from './pairing.mjs'
 import { createInterface } from 'node:readline'
@@ -85,7 +86,17 @@ function loadStatic(file) {
 }
 function json(res, value) {
   res.setHeader('Content-Type', 'application/json')
-  res.end(JSON.stringify(value))
+  const raw = Buffer.from(JSON.stringify(value))
+  if (res._gzip && raw.length >= 2048) {
+    const gz = gzipSync(raw, { level: 4 })
+    res.setHeader('Content-Encoding', 'gzip')
+    res.setHeader('Vary', 'Accept-Encoding')
+    res.setHeader('Content-Length', gz.length)
+    res.end(gz)
+    return
+  }
+  res.setHeader('Content-Length', raw.length)
+  res.end(raw)
 }
 export async function body(req) {
   const chunks = []
@@ -123,20 +134,34 @@ function headers(res) {
 }
 
 export async function start({
-  roots = [homedir()],
+  roots,
   adminPort = 0,
   phonePort = 0,
-  fixedOrigin = '',
-  tunnel = path.join(here, 'bin/cloudflared'),
   privateBinary = path.join(here, 'bin/private-connect'),
   stateDir = null,
   installed = false,
   serverName = '',
 } = {}) {
   const hostName = serverName || hostname()
-  let lib = await library(roots)
-  if (fixedOrigin && (new URL(fixedOrigin).origin !== fixedOrigin || !fixedOrigin.startsWith('https://')))
-    throw Error('LC_ORIGIN must be an HTTPS origin without a path or trailing slash.')
+  const editable = !roots && !serverName
+  const selectionFile = editable && stateDir && path.join(stateDir, 'folders.json')
+  let configured = roots || [homedir()]
+  let unavailable = false
+  let lib
+  if (selectionFile) {
+    try {
+      const saved = JSON.parse(await fs.readFile(selectionFile, 'utf8'))
+      if (!Array.isArray(saved) || !saved.every((p) => typeof p === 'string')) throw Error()
+      configured = saved
+      lib = await checkFolders(configured)
+    } catch (e) {
+      if (e.code !== 'ENOENT') {
+        unavailable = true
+        lib = await library([])
+      }
+    }
+  }
+  lib ??= await library(configured)
   const owner = secret()
   let local,
     upstream,
@@ -163,10 +188,11 @@ export async function start({
   }
   const expireMessages = setInterval(prune, 30000)
   expireMessages.unref()
-  const store = pairedDevices(stateDir, lib.roots, fixedOrigin || 'private')
+  const deviceStore = () => pairedDevices(stateDir, lib.roots, 'private')
+  let store = deviceStore()
   const appOrigin = 'https://laptop-connect.invalid'
   const savedMode = () => (store.load()?.origin === appOrigin ? 'app' : 'private')
-  let mode = fixedOrigin ? 'fixed' : stateDir ? (store.load() ? savedMode() : 'app') : 'quick'
+  let mode = store.load() ? savedMode() : 'app'
   let approval = null,
     permission = '',
     account = '',
@@ -180,7 +206,7 @@ export async function start({
     resume = false,
     retry,
     pending = false
-  const durable = () => mode !== 'quick' && !!stateDir && lib.roots.length === roots.length
+  const durable = () => !!stateDir && !unavailable && (!editable || lib.roots.every((p) => personal(p)))
   function savePhones() {
     if (!durable() || phase !== 'on') return
     if (!devices.size) resume = false
@@ -297,7 +323,7 @@ export async function start({
         online(event.origin)
     })
     proc.once('error', () => {
-      if (child === proc) shutdown('Private connector unavailable. Reinstall Laptop Connect.')
+      if (child === proc) shutdown('Private connector unavailable. Reinstall Foldway.')
     })
     proc.once('exit', () => {
       if (child !== proc) return
@@ -318,7 +344,7 @@ export async function start({
     try {
       if (installed)
         await promisify(execFile)(
-          '/usr/bin/systemctl',
+          'systemctl',
           ['--user', enabled ? 'enable' : 'disable', 'laptop-connect.service'],
           { timeout: 8000 },
         )
@@ -330,113 +356,54 @@ export async function start({
       pending = false
     }
   }
-  function connect(attempt = 0) {
+  function connect() {
     if (phase !== 'off') return
+    if (unavailable) fail(409, 'Review unavailable folders before sharing.')
     message = ''
-    if (fixedOrigin) return online(fixedOrigin)
-    if (mode === 'private' || mode === 'app') return startPrivate()
-
-    phase = 'starting'
-    const proc = spawn(
-      tunnel,
-      ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://' + upstream],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-    child = proc
-    let output = '',
-      checking = false
-    async function ready(addr) {
-      checking = true
-      setOrigin(addr)
-      // New hostnames can briefly return NXDOMAIN. Avoid seeding the OS negative cache.
-      const host = new URL(addr).hostname
-      for (let i = 0; i < 6 && child === proc; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 2000))
-        try {
-          const result = await fetch('https://cloudflare-dns.com/dns-query?type=A&name=' + host, {
-            headers: { accept: 'application/dns-json' },
-            signal: AbortSignal.timeout(2000),
-          })
-          if ((await result.json()).Answer?.length) break
-        } catch {
-          break
-        }
-      }
-      // Wait for the public hostname to resolve and reach this server before showing a code.
-      while (child === proc && phase === 'starting') {
-        try {
-          const resp = await fetch(addr + '/api/status', {
-            redirect: 'error',
-            signal: AbortSignal.timeout(3500),
-          })
-          const state = await resp.json()
-          if (child !== proc) return
-          if (resp.ok && state.admin === false && state.authorized === false) return online(addr)
-        } catch (e) {
-          if (process.env.LC_DEBUG) console.log('Waiting for tunnel', e.cause?.code || e.message)
-        }
-        await new Promise((resolve) => setTimeout(resolve, 1500))
-      }
-    }
-    function read(data) {
-      if (child !== proc || phase !== 'starting') return
-      output = (output + data).slice(-8192)
-      const match = output.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/)
-      if (!checking && match && output.includes('Registered tunnel connection')) ready(match[0])
-    }
-    proc.stdout.on('data', read)
-    proc.stderr.on('data', read)
-    proc.on('error', () => {
-      if (child === proc) shutdown('Could not start cloudflared. Check the installation.')
-    })
-    proc.on('exit', () => {
-      if (child === proc) shutdown('The tunnel closed. Check your connection and try again.')
-    })
-    deadline = setTimeout(() => {
-      if (attempt === 0) {
-        shutdown()
-        connect(1)
-      } else shutdown('Cloudflare took too long to connect. Check your internet and try again.')
-    }, 32000)
+    startPrivate()
   }
   const reap = setInterval(() => {
     for (const [id, d] of devices) if (d.expires <= Date.now()) revoke(id)
     if (pairing?.expires <= Date.now()) pairing = null
     if (approval?.expires <= Date.now()) approval = null
   }, 15000)
-  async function changeFolders(action, key) {
-    if (phase !== 'off') fail(409, 'Stop sharing before changing folders.')
+  async function changeFolders(key) {
     if (folderBusy) fail(409, 'Finish the current folder change first.')
     folderBusy = true
     try {
-      const next = [...lib.roots]
-      if (action === 'add') {
-        const { stdout } = await promisify(execFile)(
-          '/usr/bin/python3',
-          ['-I', path.join(here, 'choose-folder.py')],
-          { timeout: 120000 },
-        )
-        if (!stdout) return
-        const folder = await fs.realpath(stdout)
-        if (next.some((r) => folder === r || folder.startsWith(r + '/') || r.startsWith(folder + '/')))
-          fail(400, 'That folder is already included.')
-        if (!['/mnt/', '/media/', '/run/media/', homedir() + '/'].some((prefix) => folder.startsWith(prefix)))
-          fail(400, 'Choose a personal folder or mounted drive.')
-        next.push(folder)
-      } else {
-        if (!Number.isInteger(key) || key < roots.length || key >= next.length)
-          fail(400, 'Cannot remove the default library.')
-        next.splice(key, 1)
-      }
-      const updated = await library(next).catch(() => fail(400, 'Choose a readable, non-private folder.'))
-      if (phase !== 'off') fail(409, 'Stop sharing before changing folders.')
+      const next = await checkFolders(key?.folders)
+      if (JSON.stringify(key.before) !== JSON.stringify(configured))
+        fail(409, 'Folders changed in another window. Close the editor and try again.')
+      if (!unavailable && JSON.stringify(next.roots) === JSON.stringify(configured)) return
+      if (activeUploads) fail(409, 'Wait for active uploads to finish before changing folders.')
+      if ((phase !== 'off' || store.load()) && key.disconnect !== true)
+        fail(409, 'Confirm that phones will need to pair again.')
+      // No await between saving, closing old sessions and changing the library.
+      saveSelection(selectionFile, next.roots)
+      shutdown()
       store.forget()
-      lib = updated
+      resume = false
+      messages = []
+      lib = next
+      configured = next.roots
+      unavailable = false
+      store = deviceStore()
+      message = ''
     } finally {
       folderBusy = false
     }
   }
+  async function verifySelection() {
+    const snapshot = lib
+    if (unavailable || !snapshot.stillAvailable || (await snapshot.stillAvailable()) || lib !== snapshot)
+      return
+    shutdown('A shared folder was disconnected or replaced. Review your shared folders.')
+    store.forget()
+    resume = false
+    unavailable = true
+  }
   async function control(res) {
+    await verifySelection()
     const pair = pairing && pairing.expires > Date.now() ? pairing : null
     const link = pair ? origin + '/#pair=' + pair.token : ''
     let qr = ''
@@ -458,9 +425,10 @@ export async function start({
       phase,
       message,
       host: hostName,
-      roots: lib.roots,
-      defaultCount: roots.length,
-      fixed: !!fixedOrigin,
+      roots: configured,
+      editable,
+      home: editable ? homedir() : undefined,
+      unavailable,
       mode,
       login,
       setup,
@@ -495,8 +463,9 @@ export async function start({
     })
   }
   function makeServer(admin) {
-    return createServer({ requestTimeout: 4 * 60 * 60 * 1000 }, async (req, res) => {
+    const srv = createServer({ requestTimeout: 4 * 60 * 60 * 1000 }, async (req, res) => {
       headers(res)
+      res._gzip = /\bgzip\b/i.test(req.headers['accept-encoding'] || '')
       try {
         const expected = admin ? adminOrigin : origin
         const expectedHost = admin ? adminHost : originHost
@@ -539,12 +508,15 @@ export async function start({
           else res.end(payload)
           return
         }
-        const privateMode = mode === 'private' || mode === 'app'
-        const peer = !admin && privateMode ? req.headers['x-lc-device'] : ''
-        if (!admin && privateMode && !peer) fail(403, 'Private connection required.')
+        if (!admin && lib.stillAvailable) {
+          await verifySelection()
+          if (unavailable || origin !== expected) fail(409, 'Sharing has stopped.')
+        }
+        const peer = !admin ? req.headers['x-lc-device'] : ''
+        if (!admin && !peer) fail(403, 'Private connection required.')
         const deviceId = (token) => hash(JSON.stringify([peer, token]))
         const cookie = getCookie(req.headers.cookie, admin ? 'lc_owner' : '__Host-lc')
-        if (!admin && privateMode && post && route === '/api/request') {
+        if (!admin && post && route === '/api/request') {
           const input = await body(req)
           if (phase !== 'on' || origin !== expected) fail(409, 'Sharing stopped.')
           if (typeof input?.claim !== 'string' || !/^[a-zA-Z0-9_-]{40,64}$/.test(input.claim))
@@ -583,13 +555,13 @@ export async function start({
         if (post && route === '/api/pair') {
           const input = await body(req)
           if (admin) {
-            if (!timingSafeStrEqual(input?.token, owner)) fail(403, 'Reopen Laptop Connect on this computer.')
+            if (!timingSafeStrEqual(input?.token, owner)) fail(403, 'Reopen Foldway on this computer.')
             res.setHeader('Set-Cookie', 'lc_owner=' + owner + '; Path=/; HttpOnly; SameSite=Strict')
           } else {
             if (phase !== 'on' || origin !== expected) fail(409, 'Sharing stopped.')
             let phoneLabel = '',
               uploads = false
-            if (mode === 'app' || (privateMode && input?.claim)) {
+            if (mode === 'app' || input?.claim) {
               if (
                 !currentApproval() ||
                 typeof input?.claim !== 'string' ||
@@ -648,8 +620,7 @@ export async function start({
         const mayUpload = () =>
           !!(
             admin ||
-            (privateMode &&
-              phase === 'on' &&
+            (phase === 'on' &&
               device?.uploads === true &&
               devices.get(deviceId(cookie)) === device &&
               device.expires > Date.now())
@@ -661,9 +632,7 @@ export async function start({
             admin,
             ...(!admin && mode === 'private' ? { canRequest: true } : {}),
             authorized,
-            ...(authorized && (privateMode || admin)
-              ? { uploads: mayUpload(), ...(!admin ? { grant: device.key } : {}) }
-              : {}),
+            ...(authorized ? { uploads: mayUpload(), ...(!admin ? { grant: device.key } : {}) } : {}),
             host: authorized ? hostName : '',
             places: authorized ? lib.places : [],
           })
@@ -672,21 +641,18 @@ export async function start({
           if (post) {
             const { action, key, uploads } = await body(req)
             if (action === 'start') {
-              if (phase === 'off' && !fixedOrigin) {
-                const next = stateDir
-                  ? key === 'quick'
-                    ? 'quick'
-                    : key === 'private'
-                      ? 'private'
-                      : 'app'
-                  : 'quick'
+              await verifySelection()
+              if (key !== undefined && key !== 'private' && key !== 'app')
+                fail(400, 'Choose Android or browser access.')
+              if (phase === 'off') {
+                const next = key ?? mode
                 if (store.load() && next !== savedMode())
                   fail(409, 'Use the saved connection or forget your phones first.')
                 mode = next
               }
               connect()
             } else if (action === 'stop') {
-              const forget = phase === 'on' && mode !== 'quick'
+              const forget = phase === 'on'
               shutdown()
               if (forget) {
                 resume = false
@@ -703,7 +669,7 @@ export async function start({
                 approval.approved = true
                 approval.uploads = uploads === true
               } else approval = null
-            } else if ((action === 'uploads' || action === 'manage') && privateMode) {
+            } else if (action === 'uploads' || action === 'manage') {
               const phone = [...devices.values()].find((d) => d.key === key?.device)
               if (!phone || typeof key.enabled !== 'boolean') fail(400, 'Select a paired phone.')
               const before = phone[action]
@@ -718,7 +684,10 @@ export async function start({
                 for (const stream of phone.streams) if (stream.req.method === 'POST') stream.destroy()
             } else if (action === 'renew' && mode !== 'app') issue()
             else if (action === 'cancel') pairing = null
-            else if (action === 'add' || action === 'remove') await changeFolders(action, key)
+            else if (editable && action === 'drives') return json(res, { drives: await drives() })
+            else if (editable && action === 'mount') return json(res, { drives: await mountDrive(key) })
+            else if (editable && action === 'choose') return json(res, { folder: await chooseFolder() })
+            else if (editable && action === 'folders') await changeFolders(key)
             else if (action === 'revoke') {
               for (const [id, d] of devices) if (d.key === key) revoke(id)
             } else fail(400, 'Unknown action.')
@@ -735,13 +704,14 @@ export async function start({
           device.streams.add(res)
           res.on('close', () => device.streams.delete(res))
         }
+        if (admin && unavailable) fail(409, 'Review unavailable folders before continuing.')
         const key = params.get('path'),
           action = route.slice(5)
         const live = () =>
           !res.destroyed &&
-          (admin || (devices.get(deviceId(cookie)) === device && device.expires > Date.now() && privateMode))
+          (admin || (devices.get(deviceId(cookie)) === device && device.expires > Date.now()))
         const edit = () => live() && (admin || device.manage === true)
-        if ((admin || privateMode) && post && action === 'workspace') {
+        if (post && action === 'workspace') {
           const data = await body(req)
           if (!live()) fail(403, 'Sharing stopped.')
           const self = admin ? 'desktop' : device.key
@@ -852,7 +822,7 @@ export async function start({
             ),
           )
         }
-        if (['file', 'download', 'thumb', 'screen', 'playlist', 'segment'].includes(action))
+        if (['file', 'download', 'thumb', 'frame', 'screen', 'playlist', 'segment'].includes(action))
           return await sendFile(lib, key, action, req, res)
         fail(404, 'Not found.')
       } catch (err) {
@@ -870,8 +840,11 @@ export async function start({
         })
       }
     })
+    srv.keepAliveTimeout = 65000
+    srv.headersTimeout = 70000
+    return srv
   }
-  if (store.load()?.resume) connect()
+  if (!unavailable && store.load()?.resume) connect()
   return {
     url: adminOrigin + '/#owner=' + owner,
     upstream: 'http://' + upstream,
@@ -892,7 +865,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     roots: process.env.LC_ROOTS ? process.env.LC_ROOTS.split(':').filter(Boolean) : undefined,
     adminPort: Number(process.env.LC_PORT || 42731),
     phonePort: Number(process.env.LC_PHONE_PORT || 42732),
-    fixedOrigin: process.env.LC_ORIGIN,
     stateDir: path.join(homedir(), '.local', 'state', 'laptop-connect'),
     installed: !!process.env.LC_LAUNCH_FILE,
   })

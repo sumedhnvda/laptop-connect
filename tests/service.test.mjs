@@ -1,3 +1,4 @@
+import { browserConnector, waitForLink, origin as browserOrigin } from './private-browser.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFile, rm, symlink, mkdir } from 'node:fs/promises'
@@ -35,8 +36,8 @@ test('Browsing, filename search, and private locations', async (t) => {
 })
 test('One-time phone pairing, file contents, range responses and revocation', async (t) => {
   const root = await samples()
-  const origin = 'https://phone.example'
-  const server = await start({ roots: [root], fixedOrigin: origin })
+  const origin = browserOrigin
+  const server = await start({ roots: [root], ...(await browserConnector(root + '/.local/mock')) })
   t.after(async () => {
     server.close()
     await rm(root, { recursive: true })
@@ -50,7 +51,13 @@ test('One-time phone pairing, file contents, range responses and revocation', as
         {
           agent: false,
           method: body ? 'POST' : 'GET',
-          headers: { host: new URL(here).host, origin: here, 'content-type': 'application/json', ...headers },
+          headers: {
+            host: new URL(here).host,
+            origin: here,
+            ...(!admin ? { 'x-lc-device': 'phone' } : {}),
+            'content-type': 'application/json',
+            ...headers,
+          },
         },
         (res) => {
           const data = []
@@ -73,7 +80,13 @@ test('One-time phone pairing, file contents, range responses and revocation', as
   const admin = await call('pair', { token: url.hash.split('=')[1] }, {}, true)
   const control = async (body) =>
     JSON.parse((await call('control', body, { cookie: admin.cookie }, true)).data)
-  const info = await control({ action: 'start' })
+  for (const key of ['quick', 'fixed']) {
+    assert.match((await control({ action: 'start', key })).error, /Choose Android/)
+    assert.equal((await control()).phase, 'off')
+  }
+  await control({ action: 'start', key: 'private' })
+  const info = await waitForLink(control)
+  assert.equal((await call('status', null, { 'x-lc-device': '' })).status, 403)
   const token = info.link.split('#pair=')[1]
   assert.equal((await call('list?path=0')).status, 401)
   assert.equal((await call('pair', { token }, { origin: 'https://other.example' })).status, 403)
@@ -83,6 +96,7 @@ test('One-time phone pairing, file contents, range responses and revocation', as
   assert.equal((await call('pair', { token })).status, 403)
   const headers = { cookie: pair.cookie }
   assert.equal((await call('control', null, headers)).status, 404)
+  assert.equal((await call('list?path=0', null, { ...headers, 'x-lc-device': 'other-phone' })).status, 401)
   const file = 'file?path=0%2FDocuments%2FOutline.md'
   assert.equal((await call(file, null, headers)).status, 200)
   const range = await call(file, null, { ...headers, range: 'bytes=2-9' })

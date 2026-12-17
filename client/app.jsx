@@ -38,6 +38,7 @@ import {
 import { Brand, api, Loading, IconBtn, Glyph, kind, bytes, date, src, storageKey } from './common'
 import { Gate, Console } from './connect'
 import './style.css'
+import './desktop.css'
 import { Phone } from './phone'
 import { QuickTools, Workspace } from './workspace'
 import { Transfers } from './transfers'
@@ -52,8 +53,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 })
 function App() {
   const [status, set] = useState(),
-    [error, warn] = useState(''),
-    [manage, control] = useState(true)
+    [error, warn] = useState('')
   async function init(token) {
     let err = ''
     try {
@@ -104,24 +104,8 @@ function App() {
         }}
       />
     )
-  if (status.admin && manage)
-    return (
-      <Console
-        browse={async () => {
-          await init()
-          control(false)
-        }}
-      />
-    )
-  return (
-    <Browser
-      status={status}
-      manage={() => {
-        history.replaceState(null, '', '/')
-        control(true)
-      }}
-    />
-  )
+  if (status.admin) return <Console />
+  return <Browser status={status} />
 }
 const shortcuts = {
   Work: BriefcaseBusiness,
@@ -240,20 +224,48 @@ function Sheet({ title, close, children }) {
     </dialog>
   )
 }
-function Browser({ status, manage, changeLaptop, choose }) {
+const FileRow = React.memo(function FileRow({ item, grid, subtitle, starred, onOpen, onMenu }) {
+  return (
+    <div className="row">
+      <button className="entry" onClick={() => onOpen(item)} title={item.name}>
+        <Glyph item={item} />
+        {grid && kind(item) === 'video' && (
+          <span className="movieTag">
+            <Film size={13} />
+            Video
+          </span>
+        )}
+        <div>
+          <b>{item.name}</b>
+          <small>{subtitle}</small>
+        </div>
+        {starred && <Star size={15} fill="#f4bd48" color="#d69825" />}
+        <span className="date">{date(item.time)}</span>
+        <span className="size">{item.dir ? '—' : bytes(item.size)}</span>
+      </button>
+      <IconBtn label={'Options for ' + item.name} onClick={() => onMenu(item)}>
+        <Ellipsis size={21} />
+      </IconBtn>
+    </div>
+  )
+})
+
+function Browser({ status, changeLaptop, choose }) {
   const [work, tool] = useState(null)
   function launch(initial, item) {
     show(null)
     tool({ initial, item })
   }
+  const folderCache = useRef(new Map())
   const refresh = () => {
     mediaCache.current = null
+    folderCache.current.clear()
     reload((t) => t + 1)
   }
   const [permission, permit] = useState(status.uploads)
   const scope = status.device?.id
 
-  const { places, host, admin } = status
+  const { places, host } = status
   const [route, setRoute] = useState(initial),
     { path, page, input, file } = route
   const [rawItems, setItems] = useState(null),
@@ -293,7 +305,7 @@ function Browser({ status, manage, changeLaptop, choose }) {
   const query = input.trim(),
     collection = browse || media ? '' : (page === 'Recent' ? recent : stars).join('\0')
   const title = home
-    ? 'Home'
+    ? places[0]?.name || 'Home'
     : browse
       ? path.includes('/')
         ? path.split('/').at(-1)
@@ -370,10 +382,17 @@ function Browser({ status, manage, changeLaptop, choose }) {
   }, [])
   useEffect(() => {
     const controller = new AbortController()
-    setItems(null)
+    const folderKey = browse && !query ? `${hidden ? 1 : 0}:${path}` : ''
+    const swr = folderKey ? folderCache.current.get(folderKey) : null
+    if (swr && swr.until > Date.now()) {
+      setItems(swr.results)
+      cut(false)
+    } else {
+      setItems(null)
+      cut(false)
+    }
     more(100)
     warn('')
-    cut(false)
     const timer = setTimeout(
       async () => {
         try {
@@ -405,6 +424,12 @@ function Browser({ status, manage, changeLaptop, choose }) {
           if (!controller.signal.aborted) {
             if (media && !reuse)
               mediaCache.current = { key, results, partial, filter, until: Date.now() + 30000 }
+            if (folderKey) {
+              const fc = folderCache.current
+              fc.delete(folderKey)
+              fc.set(folderKey, { results, until: Date.now() + 30000 })
+              if (fc.size > 64) fc.delete(fc.keys().next().value)
+            }
             setItems(results)
             cut(partial)
             disconnected(false)
@@ -416,7 +441,7 @@ function Browser({ status, manage, changeLaptop, choose }) {
             )
         }
       },
-      query ? 270 : 0,
+      query ? 120 : 0,
     )
     return () => {
       clearTimeout(timer)
@@ -482,15 +507,7 @@ function Browser({ status, manage, changeLaptop, choose }) {
       <aside>
         <Brand />
         {nav}
-        <div className="bottom">
-          {admin && (
-            <button className="light" onClick={manage}>
-              <Smartphone />
-              Phone access
-            </button>
-          )}
-          {device}
-        </div>
+        <div className="bottom">{device}</div>
       </aside>
       <main className="browser">
         <div className="mobiletop">
@@ -535,7 +552,7 @@ function Browser({ status, manage, changeLaptop, choose }) {
                 </IconBtn>
               )}
               <h1>{title}</h1>
-              <IconBtn label="Refresh" onClick={() => reload(tick + 1)}>
+              <IconBtn label="Refresh" onClick={refresh}>
                 <RefreshCw size={17} />
               </IconBtn>
               {permission !== undefined && (
@@ -548,6 +565,7 @@ function Browser({ status, manage, changeLaptop, choose }) {
                   changeLaptop={changeLaptop}
                   onSaved={(dest, open) => {
                     mediaCache.current = null
+                    folderCache.current.clear()
                     reload((t) => t + 1)
                     if (open) go({ path: dest })
                   }}
@@ -697,27 +715,15 @@ function Browser({ status, manage, changeLaptop, choose }) {
                     ? crumbsFor(parent(item.path)).join(' / ')
                     : [!item.dir && bytes(item.size), date(item.time)].filter(Boolean).join(' · ')
                 return (
-                  <div className="row" key={item.path}>
-                    <button className="entry" onClick={() => open(item)} title={item.name}>
-                      <Glyph item={item} />
-                      {grid && kind(item) === 'video' && (
-                        <span className="movieTag">
-                          <Film size={13} />
-                          Video
-                        </span>
-                      )}
-                      <div>
-                        <b>{item.name}</b>
-                        <small>{subtitle}</small>
-                      </div>
-                      {starSet.has(item.path) && <Star size={15} fill="#f4bd48" color="#d69825" />}
-                      <span className="date">{date(item.time)}</span>
-                      <span className="size">{item.dir ? '—' : bytes(item.size)}</span>
-                    </button>
-                    <IconBtn label={'Options for ' + item.name} onClick={() => show(item)}>
-                      <Ellipsis size={21} />
-                    </IconBtn>
-                  </div>
+                  <FileRow
+                    key={item.path}
+                    item={item}
+                    grid={grid}
+                    subtitle={subtitle}
+                    starred={starSet.has(item.path)}
+                    onOpen={open}
+                    onMenu={show}
+                  />
                 )
               })}
             </div>
@@ -770,51 +776,42 @@ function Browser({ status, manage, changeLaptop, choose }) {
             {hidden ? <EyeOff /> : <Eye />}
             {hidden ? 'Hide' : 'Show'} hidden items
           </button>
-          {admin ? (
-            <button onClick={manage}>
-              <Smartphone />
-              Manage phone access
+          {!android && (
+            <button
+              onClick={async () => {
+                if (installPrompt) {
+                  await installPrompt.prompt()
+                  installPrompt = null
+                } else help(true)
+              }}
+            >
+              <PlusSquare />
+              Add to home screen
             </button>
-          ) : (
-            <>
-              {!android && (
-                <button
-                  onClick={async () => {
-                    if (installPrompt) {
-                      await installPrompt.prompt()
-                      installPrompt = null
-                    } else help(true)
-                  }}
-                >
-                  <PlusSquare />
-                  Add to home screen
-                </button>
-              )}
-              {installHelp && (
-                <p className="note">
-                  On iPhone, use Safari → Share → Add to Home Screen. In Android Chrome, open the ⋮ menu → Add
-                  to Home screen. If asked to pair again, follow the prompt on your phone.
-                </p>
-              )}
-              <button
-                className="stop"
-                onClick={async () => {
-                  try {
-                    await api('logout', {})
-                    if (android) {
-                      localStorage.removeItem('lc.laptop')
-                      localStorage.removeItem('lc.host.' + scope)
-                    }
-                  } finally {
-                    location.replace('/')
-                  }
-                }}
-              >
-                <LogOut />
-                Disconnect phone
-              </button>
-            </>
           )}
+          {installHelp && (
+            <p className="note">
+              On iPhone, use Safari → Share → Add to Home Screen. In Android Chrome, open the ⋮ menu → Add to
+              Home screen. If asked to pair again, follow the prompt on your phone.
+            </p>
+          )}
+          <button
+            className="stop"
+            onClick={async () => {
+              try {
+                await api('logout', {})
+                if (android) {
+                  localStorage.removeItem('lc.laptop')
+                  localStorage.removeItem('lc.host.' + scope)
+                }
+              } finally {
+                location.replace('/')
+              }
+            }}
+          >
+            <LogOut />
+            Disconnect phone
+          </button>
         </Sheet>
       )}
       {sheet === 'sort' && (

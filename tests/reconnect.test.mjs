@@ -10,7 +10,7 @@ import { samples } from './samples.mjs'
 const origin = 'https://laptop-connect.demo.ts.net'
 test('stable link remembers only the paired phone and honors stop/revoke across service restarts', async (t) => {
   const root = await samples()
-  const dir = await mkdtemp(tmpdir() + '/lc-state-')
+  const dir = await mkdtemp('/tmp/lc-state-')
   const binary = dir + '/connector'
   await writeFile(binary, '#!/bin/sh\necho \'{"origin":"' + origin + '"}\'\nexec sleep 60\n', { mode: 0o700 })
   let server, admin

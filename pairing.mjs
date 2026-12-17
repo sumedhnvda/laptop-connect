@@ -15,8 +15,16 @@ export function pairedDevices(dir, roots, mode) {
       if (!data || data.scope !== scope || !Array.isArray(data.phones)) return null
       const now = Date.now()
       const phones = data.phones
-        .filter((d) => d && typeof d.id === 'string' && Number.isFinite(d.expires) && d.expires > now)
-        .map((d) => ({ ...d, uploads: d.uploads === true }))
+        .filter(
+          (d) =>
+            d &&
+            typeof d.id === 'string' &&
+            d.id.length > 0 &&
+            (d.key === undefined || (typeof d.key === 'string' && d.key.length > 0)) &&
+            Number.isFinite(d.expires) &&
+            d.expires > now,
+        )
+        .map((d) => ({ ...d, uploads: d.uploads === true, manage: d.manage === true }))
       if (!phones.length) return null
       return { ...data, phones }
     } catch {

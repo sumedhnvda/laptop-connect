@@ -56,8 +56,13 @@ p.on('console', (m) => {
 const click = (name) => p.getByRole('button', { name, exact: true }).first().click()
 p.setDefaultTimeout(15000)
 try {
+  // Present the generated fixture as a phone after local test authorization.
+  await p.route('**/api/status', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    await route.fulfill({ response, json: { ...data, admin: false } })
+  })
   await p.goto(server.url)
-  await click('Browse files')
   await click('Media')
   await p.waitForFunction(
     () =>
@@ -76,6 +81,29 @@ try {
   for (const file of ['Film.mp4', 'Film.mkv']) {
     await p.getByText(file, { exact: true }).click()
     await p.waitForFunction(() => document.querySelector('video')?.readyState >= 1)
+    const rail = await p.getByLabel('Seek video').boundingBox()
+    const touch = file.endsWith('.mkv') ? await p.context().newCDPSession(p) : null
+    const point = (f) => ({ x: rail.x + rail.width * f, y: rail.y + 12 })
+    if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(0.2)] })
+    else {
+      await p.mouse.move(point(0.2).x, point(0.2).y)
+      await p.mouse.down()
+    }
+    await p.waitForFunction(() => document.querySelector('.seekTip img')?.naturalWidth > 0)
+    const first = await p.locator('.seekTip img').getAttribute('src')
+    if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(0.66)] })
+    else await p.mouse.move(rail.x + rail.width * 0.66, rail.y + 12, { steps: 10 })
+    await p.waitForFunction(
+      (a) =>
+        document.querySelector('.seekTip img')?.naturalWidth > 0 &&
+        document.querySelector('.seekTip img').src !== a,
+      first,
+    )
+    assert.ok(await p.evaluate(() => document.querySelector('video').currentTime < 1))
+    await p.screenshot({ path: '.artifacts/scrub-' + file + '.png' })
+    if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    else await p.mouse.up()
+    await p.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 11.88) < 0.6)
     await p.evaluate(async () => {
       const v = document.querySelector('video')
       v.muted = true

@@ -26,13 +26,159 @@ function Fallback({ item, reason }) {
     </div>
   )
 }
+function SheetPage({ doc, number, width, measure, fail }) {
+  const canvas = useRef()
+  useEffect(() => {
+    let render,
+      active = true
+    const draw = async () => {
+      const sheet = await doc.getPage(number)
+      if (!active) return
+      const natural = sheet.getViewport({ scale: 1 })
+      const view = sheet.getViewport({ scale: width / natural.width })
+      measure(number, natural.height / natural.width)
+      const ratio = Math.min(
+        2,
+        devicePixelRatio,
+        Math.sqrt(4700000 / (view.width * view.height)),
+        8192 / Math.max(view.width, view.height),
+      )
+      const c = canvas.current
+      c.width = Math.max(1, Math.round(view.width * ratio))
+      c.height = Math.max(1, Math.round(view.height * ratio))
+      render = sheet.render({
+        canvasContext: c.getContext('2d'),
+        viewport: view,
+        transform: [ratio, 0, 0, ratio, 0, 0],
+      })
+      await render.promise
+    }
+    draw().catch((e) => {
+      if (active && e.name !== 'RenderingCancelledException') fail(true)
+    })
+    return () => {
+      active = false
+      render?.cancel()
+    }
+  }, [doc, number, width])
+  return <canvas aria-label={'Page ' + number} ref={canvas} />
+}
+function Pages({ doc, fail }) {
+  const frame = useRef()
+  const [size, resize] = useState(0),
+    [factor, zoom] = useState(1),
+    [page, select] = useState(1)
+  const ratios = useRef(new Map()),
+    [revision, refresh] = useState(0)
+  const jump = useRef(null)
+  const [scroll, track] = useState({ top: 0, height: 0 })
+  const width = Math.floor(Math.min(1100, Math.max(1, size - 10)) * factor)
+  function measure(index, ratio) {
+    if (ratios.current.get(index) === ratio) return
+    ratios.current.set(index, ratio)
+    refresh((v) => v + 1)
+  }
+  const layout = React.useMemo(() => {
+    const offsets = [0],
+      fallback = ratios.current.get(1) || 1.414
+    for (let i = 1; i <= doc.numPages; i++)
+      offsets.push(offsets[i - 1] + Math.round(width * (ratios.current.get(i) || fallback)) + 8)
+    return offsets
+  }, [width, doc, revision])
+  const height = layout[doc.numPages] - 8
+  const shift = Math.max(0, Math.floor((scroll.height - height) / 2))
+  function at(y) {
+    let lo = 1,
+      hi = doc.numPages
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (layout[mid] <= y) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+  function update() {
+    const box = frame.current
+    const top = box.scrollTop
+    track({ top, height: box.clientHeight })
+    select(at(top + box.clientHeight * 0.38))
+  }
+  React.useLayoutEffect(() => {
+    const box = frame.current
+    const observer = new ResizeObserver(() => {
+      resize(box.clientWidth)
+      track({ top: box.scrollTop, height: box.clientHeight })
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+  React.useLayoutEffect(() => {
+    const box = frame.current
+    if (jump.current) {
+      box.scrollTo(Math.max(0, (width - box.clientWidth) / 2), layout[jump.current - 1])
+      jump.current = null
+    }
+    update()
+  }, [layout])
+  function change(v) {
+    jump.current = page
+    zoom(v)
+  }
+  function go(n) {
+    frame.current.scrollTo(0, layout[n - 1])
+  }
+  const start = Math.max(1, at(scroll.top) - 1),
+    end = Math.min(doc.numPages, at(scroll.top + scroll.height) + 1)
+  return (
+    <div className="continuousPdf">
+      <div className="pageScroll" ref={frame} onScroll={update}>
+        <div className="pageStack" style={{ width, height, marginTop: shift }}>
+          {size > 0 &&
+            Array.from({ length: end - start + 1 }, (_, i) => {
+              const n = start + i
+              return (
+                <div
+                  key={n}
+                  className="paper"
+                  style={{ top: layout[n - 1], height: layout[n] - layout[n - 1] - 8 }}
+                >
+                  <SheetPage doc={doc} number={n} width={width} measure={measure} fail={fail} />
+                </div>
+              )
+            })}
+        </div>
+      </div>
+      <div className="readingBar">
+        {doc.numPages > 1 && (
+          <IconBtn label="Previous page" disabled={page === 1} onClick={() => go(page - 1)}>
+            <ChevronLeft size={18} />
+          </IconBtn>
+        )}
+        <span>
+          {page} / {doc.numPages}
+        </span>
+        {doc.numPages > 1 && (
+          <IconBtn label="Next page" disabled={page === doc.numPages} onClick={() => go(page + 1)}>
+            <ChevronRight size={18} />
+          </IconBtn>
+        )}
+        <i />
+        <IconBtn label="Zoom out" disabled={factor <= 1} onClick={() => change(factor - 0.25)}>
+          <ZoomOut size={18} />
+        </IconBtn>
+        <button aria-label="Fit width" title="Fit width" onClick={() => change(1)}>
+          {Math.round(factor * 100)}%
+        </button>
+        <IconBtn label="Zoom in" disabled={factor >= 3} onClick={() => change(factor + 0.25)}>
+          <ZoomIn size={18} />
+        </IconBtn>
+      </div>
+    </div>
+  )
+}
 function PDF({ item }) {
   const [doc, setDoc] = useState(),
-    [error, warn] = useState(false),
-    [page, show] = useState(1),
-    [factor, zoom] = useState(1)
-  const frame = useRef(),
-    canvas = useRef()
+    [error, warn] = useState(false)
   useEffect(() => {
     let active = true,
       task
@@ -63,69 +209,9 @@ function PDF({ item }) {
       task?.destroy()
     }
   }, [])
-  useEffect(() => {
-    if (!doc || !frame.current) return
-    let task,
-      seq = 0
-    const draw = async () => {
-      const id = ++seq
-      task?.cancel()
-      try {
-        const p = await doc.getPage(page)
-        if (id !== seq) return
-        const w = Math.min(1000, frame.current.clientWidth - 24) * factor
-        const scale = w / p.getViewport({ scale: 1 }).width
-        const view = p.getViewport({ scale })
-        const ratio = Math.min(2, devicePixelRatio, Math.sqrt(8000000 / (view.width * view.height)))
-        const c = canvas.current
-        c.width = view.width * ratio
-        c.height = view.height * ratio
-        c.style.width = w + 'px'
-        task = p.render({
-          canvasContext: c.getContext('2d'),
-          viewport: view,
-          transform: [ratio, 0, 0, ratio, 0, 0],
-        })
-        await task.promise
-      } catch (e) {
-        if (id === seq && e.name !== 'RenderingCancelledException') warn(true)
-      }
-    }
-    frame.current.scrollTo(0, 0)
-    const observer = new ResizeObserver(draw)
-    observer.observe(frame.current)
-    return () => {
-      seq++
-      observer.disconnect()
-      task?.cancel()
-    }
-  }, [doc, page, factor])
   if (error) return <Fallback item={item} reason="This PDF could not be displayed" />
   if (!doc) return <Loading />
-  return (
-    <div className="pdfviewer">
-      <div ref={frame}>
-        <canvas ref={canvas} />
-      </div>
-      <footer>
-        <IconBtn label="Previous page" disabled={page === 1} onClick={() => show(page - 1)}>
-          <ChevronLeft />
-        </IconBtn>
-        <span>
-          {page} / {doc.numPages}
-        </span>
-        <IconBtn label="Next page" disabled={page >= doc.numPages} onClick={() => show(page + 1)}>
-          <ChevronRight />
-        </IconBtn>
-        <IconBtn label="Zoom out" disabled={factor <= 1} onClick={() => zoom(factor - 0.5)}>
-          <ZoomOut size={20} />
-        </IconBtn>
-        <IconBtn label="Zoom in" disabled={factor >= 3} onClick={() => zoom(factor + 0.5)}>
-          <ZoomIn size={20} />
-        </IconBtn>
-      </footer>
-    </div>
-  )
+  return <Pages doc={doc} fail={warn} />
 }
 function Table({ data }) {
   const [sheet, select] = useState(0),
@@ -274,7 +360,7 @@ export default function Viewer({ item, close, starred, star, gallery, choose }) 
     }
   }, [])
   return (
-    <div className="viewer" role="dialog" aria-label={item.name}>
+    <div className={'viewer viewing-' + type} role="dialog" aria-label={item.name}>
       <header>
         <IconBtn label="Back to files" onClick={close}>
           <ArrowLeft />

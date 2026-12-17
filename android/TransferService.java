@@ -13,7 +13,7 @@ public final class TransferService extends Service {
     Notification notification(String msg){
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),
             PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,CHANNEL).setContentTitle("Laptop Connect")
+        return new Notification.Builder(this,CHANNEL).setContentTitle("Foldway")
             .setContentText(msg).setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build();
     }

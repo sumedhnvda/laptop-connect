@@ -73,7 +73,7 @@ exec sleep 60
   await wait(phone, 'Choose your laptop')
   await shot(phone, 'choose')
   async function request() {
-    await click(phone, 'laptop-connect')
+    await click(phone, 'foldway')
     await wait(phone, 'Check your laptop')
     await wait(desktop, 'Do the codes match?')
     const code = await phone.locator('.match strong').innerText()
@@ -121,7 +121,7 @@ exec sleep 60
   await click(phone, 'Device settings')
   await click(phone, 'Switch laptop')
   await wait(phone, 'Choose your laptop')
-  await click(phone, 'laptop-connect')
+  await click(phone, 'foldway')
   await wait(phone, 'Quick access')
   await phone.reload()
   await wait(phone, 'Quick access')

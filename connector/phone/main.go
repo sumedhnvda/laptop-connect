@@ -60,6 +60,7 @@ type client struct {
 	cookieLoaded          map[string]bool
 	proxy                 *httputil.ReverseProxy
 	lastWake              atomic.Int64
+	lastRefresh           atomic.Int64
 }
 
 func (c *client) wake(force bool) {
@@ -231,7 +232,7 @@ func (c *client) getProxy(transport http.RoundTripper) *httputil.ReverseProxy {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, e error) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(503)
-			reply(w, map[string]string{"error": "Open Laptop Connect on your laptop and choose Connect Android. Then try again."})
+			reply(w, map[string]string{"error": "Open Foldway on your laptop and choose Connect Android. Then try again."})
 		},
 	}
 	return c.proxy
@@ -243,7 +244,7 @@ func available(status *ipnstate.Status) []laptop {
 		return list
 	}
 	for _, peer := range status.Peer {
-		if peer == nil || peer.ID == "" || peer.UserID != status.Self.UserID || peer.IsTagged() || len(peer.TailscaleIPs) == 0 || (peer.HostName != "laptop-connect" && !strings.HasPrefix(peer.HostName, "lc-server-")) {
+		if peer == nil || peer.ID == "" || peer.UserID != status.Self.UserID || peer.IsTagged() || len(peer.TailscaleIPs) == 0 || (peer.HostName != "foldway" && peer.HostName != "laptop-connect" && !strings.HasPrefix(peer.HostName, "lc-server-") && !strings.HasPrefix(peer.HostName, "foldway-server-")) {
 			continue
 		}
 		name := strings.Split(peer.DNSName, ".")[0]
@@ -286,7 +287,7 @@ func (c *client) begin(restart bool) {
 	c.login = ""
 	c.Unlock()
 	go func() {
-		node := &tsnet.Server{Dir: filepath.Join(c.dir, "mesh"), Hostname: "laptop-connect-phone", UserLogf: func(f string, args ...any) {
+		node := &tsnet.Server{Dir: filepath.Join(c.dir, "mesh"), Hostname: "foldway-phone", UserLogf: func(f string, args ...any) {
 			if link := authLink.FindString(fmt.Sprintf(f, args...)); link != "" {
 				c.Lock()
 				if c.phase == "joining" {
@@ -325,25 +326,33 @@ func (c *client) begin(restart bool) {
 		c.targets = available(status)
 		c.transport = &http.Transport{
 			DialContext:           node.Dial,
-			IdleConnTimeout:       30 * time.Second,
+			IdleConnTimeout:       60 * time.Second,
 			ResponseHeaderTimeout: 90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
-			MaxIdleConns:          32,
-			MaxIdleConnsPerHost:   16,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   32,
 			ReadBufferSize:        256 * 1024,
 			WriteBufferSize:       256 * 1024,
+			DisableCompression:    true,
 		}
 		c.Unlock()
 		os.WriteFile(filepath.Join(c.dir, "enrolled"), []byte("yes"), 0600)
 	}()
 }
-func (c *client) refresh(ctx context.Context) {
+func (c *client) refresh(ctx context.Context, force bool) {
 	c.RLock()
 	node := c.node
+	hasTargets := len(c.targets) > 0
 	c.RUnlock()
 	if node == nil {
 		return
 	}
+	now := time.Now().UnixMilli()
+	prev := c.lastRefresh.Load()
+	if !force && hasTargets && now-prev < 1500 {
+		return
+	}
+	c.lastRefresh.Store(now)
 	local, err := node.LocalClient()
 	if err != nil {
 		return
@@ -446,7 +455,8 @@ func (c *client) control(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "/native/status":
-		if r.URL.Query().Get("wake") == "1" {
+		wake := r.URL.Query().Get("wake") == "1"
+		if wake {
 			c.wake(true)
 		} else {
 			c.RLock()
@@ -456,7 +466,7 @@ func (c *client) control(w http.ResponseWriter, r *http.Request) {
 				c.wake(false)
 			}
 		}
-		c.refresh(r.Context())
+		c.refresh(r.Context(), wake)
 	default:
 		http.NotFound(w, r)
 		return
@@ -521,7 +531,7 @@ func (c *client) handler(host, proof string, assets fs.FS) http.Handler {
 			validType = r.Header.Get("Content-Type") == "application/octet-stream"
 		}
 		if r.Host != host || !validMethod || !validProof || (r.Method == "POST" && (r.Header.Get("Origin") != "http://"+host || !validType)) {
-			http.Error(w, "Open Laptop Connect to continue.", 403)
+			http.Error(w, "Open Foldway to continue.", 403)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {

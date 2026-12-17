@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { availableParallelism } from 'node:os'
 import sharp from 'sharp'
 
 // Processes receive only the already-open file. Disable playlist/network demuxers.
@@ -154,7 +155,7 @@ function run(binary, args, handle, signal, limit) {
 }
 
 // Reserve capacity for playback while the user scrolls through a gallery.
-const posters = createPool(2, 160)
+const posters = createPool(Math.min(4, Math.max(2, availableParallelism())), 160)
 const playback = createPool(2, 160)
 const cache = createByteLru(48 * 1024 ** 2, 1500)
 export function createSingleflight() {
@@ -214,7 +215,13 @@ async function duration(handle, res, key) {
   if (!raw) {
     raw = await singleflight(key, res, (signal, groupRes) =>
       playback(groupRes, () =>
-        run('ffprobe', ['-show_entries', 'format=duration', '-of', 'csv=p=0', ...source], handle, signal, 1024),
+        run(
+          'ffprobe',
+          ['-show_entries', 'format=duration', '-of', 'csv=p=0', ...source],
+          handle,
+          signal,
+          1024,
+        ),
       ),
     )
     cache.set(key, raw)
@@ -226,12 +233,16 @@ async function duration(handle, res, key) {
 
 export async function mediaResponse(action, info, type, req, res) {
   const { handle, stat } = info
-  const id = [stat.dev, stat.ino, stat.ctimeMs, stat.size].join('-')
+  const id = [stat.dev, stat.ino, stat.mtimeMs, stat.ctimeMs, stat.size].join('-')
   const video = type.startsWith('video/')
   const image = type.startsWith('image/')
   const url = new URL(req.url, 'http://localhost')
   const rawPart = url.searchParams.get('part')
-  const key = action + ':' + id + (action === 'segment' ? ':' + rawPart : '')
+  // Integer tenths of a second keep cache keys stable across clients.
+  const frame = action === 'frame' ? url.searchParams.get('at') : null
+  if (action === 'frame' && (!video || !/^(0|[1-9]\d{0,5})$/.test(frame) || Number(frame) >= 864000))
+    throw Error()
+  const key = action + ':' + id + (action === 'segment' ? ':' + rawPart : frame !== null ? ':' + frame : '')
   const etag = '"' + key + '"'
 
   function send(data, mime) {
@@ -248,9 +259,9 @@ export async function mediaResponse(action, info, type, req, res) {
     else res.end(data)
   }
 
-  if (action === 'thumb' || action === 'screen') {
+  if (action === 'thumb' || action === 'screen' || action === 'frame') {
     if ((!image && !video) || (action === 'screen' && !image)) throw Error()
-    if (req.headers['if-none-match'] === etag && cache.has(key)) {
+    if (req.headers['if-none-match'] === etag) {
       res.setHeader('ETag', etag)
       res.setHeader('Cache-Control', 'private, no-cache')
       res.writeHead(304)
@@ -269,6 +280,7 @@ export async function mediaResponse(action, info, type, req, res) {
                 '-nostdin',
                 '-threads',
                 '2',
+                ...(frame !== null ? ['-noaccurate_seek', '-ss', String(Number(frame) / 10)] : []),
                 ...source,
                 '-map',
                 '0:v:0',
@@ -276,7 +288,9 @@ export async function mediaResponse(action, info, type, req, res) {
                 '-frames:v',
                 '1',
                 '-vf',
-                'scale=360:240:force_original_aspect_ratio=decrease',
+                frame === null
+                  ? 'scale=360:240:force_original_aspect_ratio=decrease'
+                  : 'scale=256:144:force_original_aspect_ratio=decrease',
                 '-c:v',
                 'libwebp',
                 '-f',
@@ -304,32 +318,39 @@ export async function mediaResponse(action, info, type, req, res) {
   if (!video) throw Error()
   const seconds = await duration(handle, res, 'length:' + id)
   if (action === 'playlist') {
-    const lines = [
-      '#EXTM3U',
-      '#EXT-X-VERSION:3',
-      '#EXT-X-PLAYLIST-TYPE:VOD',
-      '#EXT-X-TARGETDURATION:' + chunkSeconds,
-      '#EXT-X-MEDIA-SEQUENCE:0',
-      '#EXT-X-INDEPENDENT-SEGMENTS',
-    ]
-    const params = new URLSearchParams({
-      path: url.searchParams.get('path'),
-      v: String(Math.floor(stat.mtimeMs)),
-    })
-    for (let start = 0; start < seconds; start += chunkSeconds) {
-      lines.push(
-        '#EXTINF:' + Math.min(chunkSeconds, seconds - start).toFixed(3) + ',',
-        '/api/segment?' + params + '&part=' + start / chunkSeconds,
-      )
+    const reqPath = url.searchParams.get('path') || ''
+    const pKey = 'playlist:' + id + ':' + reqPath
+    let buf = cache.get(pKey)
+    if (!buf) {
+      const lines = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-PLAYLIST-TYPE:VOD',
+        '#EXT-X-TARGETDURATION:' + chunkSeconds,
+        '#EXT-X-MEDIA-SEQUENCE:0',
+        '#EXT-X-INDEPENDENT-SEGMENTS',
+      ]
+      const params = new URLSearchParams({
+        path: reqPath,
+        v: String(Math.floor(stat.mtimeMs)),
+      })
+      for (let start = 0; start < seconds; start += chunkSeconds) {
+        lines.push(
+          '#EXTINF:' + Math.min(chunkSeconds, seconds - start).toFixed(3) + ',',
+          '/api/segment?' + params + '&part=' + start / chunkSeconds,
+        )
+      }
+      lines.push('#EXT-X-ENDLIST', '')
+      buf = Buffer.from(lines.join('\n'))
+      cache.set(pKey, buf)
     }
-    lines.push('#EXT-X-ENDLIST', '')
-    return send(Buffer.from(lines.join('\n')), 'application/vnd.apple.mpegurl')
+    return send(buf, 'application/vnd.apple.mpegurl')
   }
 
   const segment = parseSegmentPart(rawPart, seconds, chunkSeconds)
   if (segment < 0) throw Error()
   const segKey = 'segment:' + id + ':' + segment
-  if (req.headers['if-none-match'] === etag && cache.has(segKey)) {
+  if (req.headers['if-none-match'] === etag) {
     res.setHeader('ETag', etag)
     res.setHeader('Cache-Control', 'private, no-cache')
     res.writeHead(304)
