@@ -182,12 +182,6 @@ export async function start({
   const devices = new Map()
   let activeUploads = 0
   const parts = staging(stateDir)
-  let messages = []
-  function prune() {
-    messages = messages.filter((m) => m.expires > Date.now())
-  }
-  const expireMessages = setInterval(prune, 30000)
-  expireMessages.unref()
   const deviceStore = () => pairedDevices(stateDir, lib.roots, 'private')
   let store = deviceStore()
   const appOrigin = 'https://laptop-connect.invalid'
@@ -227,7 +221,6 @@ export async function start({
     const d = devices.get(id)
     if (d) for (const stream of d.streams) stream.destroy()
     devices.delete(id)
-    if (d) messages = messages.filter((m) => m.sender !== d.key && m.to !== d.key)
     savePhones()
   }
   function shutdown(reason = '') {
@@ -383,7 +376,6 @@ export async function start({
       shutdown()
       store.forget()
       resume = false
-      messages = []
       lib = next
       configured = next.roots
       unavailable = false
@@ -715,24 +707,6 @@ export async function start({
           const data = await body(req)
           if (!live()) fail(403, 'Sharing stopped.')
           const self = admin ? 'desktop' : device.key
-          const peers = [...devices.values()]
-            .filter((d) => d.expires > Date.now() && d.key !== self)
-            .map(({ key, name, last }) => ({ key, name, last }))
-          if (!admin) peers.unshift({ key: 'desktop', name: hostName, last: Date.now() })
-          prune()
-          if (data.op === 'send') {
-            if (!peers.some((d) => d.key === data.to)) fail(404, 'Choose a paired device.')
-            if (messages.length >= 100) fail(429, 'Inbox full. Dismiss some items first.')
-            const msg = { id: secret(), sender: self, from: admin ? hostName : device.name, to: data.to }
-            if (typeof data.path !== 'string' || Object.hasOwn(data, 'text')) fail(400, 'Choose a file.')
-            msg.file = await lib.info(data.path)
-            if (msg.file.dir) fail(400, 'Choose a file.')
-            msg.expires = Date.now() + 86400000
-            if (!live()) fail(403, 'Sharing stopped.')
-            messages.push(msg)
-            return json(res, { ok: true })
-          }
-          if (data.op === 'dismiss') messages = messages.filter((m) => m.to !== self || m.id !== data.id)
           if (data.op === 'duplicates') return json(res, await duplicates(lib, data.path, live))
           if (data.op === 'trashList') {
             permittedEdit()
@@ -749,6 +723,7 @@ export async function start({
               await manage(lib, data, data.op === 'copy' ? () => live() && mayUpload() : edit, admin),
             )
           }
+          if (data.op !== 'status') fail(400, 'Unknown workspace action.')
           const storage = await Promise.all(
             lib.roots.map(async (root, i) => {
               const stat = await fs.statfs(root).catch(() => null)
@@ -760,13 +735,11 @@ export async function start({
             }),
           )
           return json(res, {
-            peers,
             storage,
             manage: edit(),
             uploads: mayUpload(),
             grant: self,
             host: hostName,
-            inbox: messages.filter((m) => m.to === self),
           })
         }
         if (post && (action === 'upload' || action === 'mkdir' || action === 'part')) {
@@ -849,7 +822,6 @@ export async function start({
     url: adminOrigin + '/#owner=' + owner,
     upstream: 'http://' + upstream,
     close() {
-      clearInterval(expireMessages)
       parts.close()
       clearInterval(reap)
       shutdown()

@@ -276,3 +276,51 @@ document.querySelectorAll('.copybtn').forEach((btn) => {
     } catch {}
   }
 })
+
+const tasks = {
+  repeatSearch: [
+    'Follow-up filename search',
+    'Five rounds of 30 different queries after the initial scan.',
+    1.1105,
+    99.8165,
+  ],
+  firstSearch: [
+    'First filename search',
+    'Five searches, each after restarting both services.',
+    13.3061,
+    102.0791,
+  ],
+  listFolder: [
+    'List a folder',
+    '150 folder listings, each with 150 files, after searching the library.',
+    1.229,
+    2.2223,
+  ],
+}
+const metrics = document.querySelectorAll('.metrics button')
+for (const button of metrics) {
+  button.onclick = () => {
+    const [title, detail, ours, theirs] = tasks[button.dataset.task]
+    for (const item of metrics) item.setAttribute('aria-pressed', item === button)
+    $('task-name').textContent = title
+    $('task-detail').textContent = detail
+    $('our-time').textContent = ours.toFixed(2) + ' ms'
+    $('their-time').textContent = theirs.toFixed(2) + ' ms'
+    $('our-bar').style.width = (100 * ours) / theirs + '%'
+  }
+}
+const film = $('film')
+const player = film.querySelector('video')
+$('watch').onclick = (event) => {
+  if (!film.showModal || event.ctrlKey || event.metaKey || event.shiftKey) return
+  event.preventDefault()
+  film.showModal()
+  player.play().catch(() => {})
+}
+film.onclose = () => {
+  player.pause()
+  player.currentTime = 0
+}
+film.addEventListener('click', (event) => {
+  if (event.target === film) film.close()
+})

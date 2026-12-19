@@ -1787,7 +1787,7 @@ tr:first-child {
   overscroll-behavior: contain;
 }
 .transfer header,
-.transfer .destination,
+.transfer .uploadSummary,
 .transfer .folderTitle,
 .transfer .folderPath,
 .transfer .picked > div,
@@ -1802,29 +1802,54 @@ tr:first-child {
   border-bottom: 1px solid var(--line);
 }
 .transfer header h2 {
+  flex: 1;
   font-size: 19px;
 }
 .transferBody {
   padding: 16px 21px 20px;
 }
-.transfer .destination {
+.transfer .uploadSummary {
   width: 100%;
+  font-size: 14px;
   text-align: left;
-  justify-content: flex-start;
-  padding: 12px 14px;
+  padding: 12px;
   background: var(--mint);
   color: var(--accent);
-  opacity: 1;
-  overflow-wrap: anywhere;
 }
-.transfer .destination span {
+.uploadSummary b,
+.uploadHost b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.uploadSummary span {
   margin-left: auto;
-  font-size: 13px;
-  font-weight: 600;
 }
-.transfer .destination small {
-  color: inherit;
-  opacity: 0.86;
+.uploadHost {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+}
+.uploadHost span {
+  font-size: 12px;
+}
+.uploadHost b,
+.uploadHost svg {
+  color: var(--ink);
+}
+.folderTitle .uploadHost:disabled {
+  opacity: 1;
+}
+.folderTitle button:last-child {
+  flex-shrink: 0;
+}
+.transfer form input {
+  min-width: 0;
+}
+.transferBody p {
+  font-size: 14px;
+  line-height: 1.6;
 }
 .pickFiles,
 .addMore {
@@ -1890,7 +1915,7 @@ tr:first-child {
   color: var(--accent);
 }
 .destFolders {
-  max-height: clamp(110px, 22dvh, 232px);
+  max-height: clamp(110px, 36dvh, 360px);
   overflow: auto;
   overscroll-behavior: contain;
   margin-top: 5px;
@@ -1933,11 +1958,6 @@ tr:first-child {
   margin-top: 15px;
   width: 100%;
   min-height: 48px;
-}
-.copyHint {
-  text-align: center;
-  margin-top: 9px;
-  font-size: 12px;
 }
 .sentFiles {
   display: flex;
@@ -2007,7 +2027,8 @@ tr:first-child {
     font-size: 13px;
   }
   .mobiletop .device.selectable small {
-    display: none;
+    display: block;
+    font-size: 11px;
   }
 }
 
@@ -2027,8 +2048,7 @@ tr:first-child {
   margin: 16px 0 20px;
   padding: 1px 0;
 }
-.wsQuick button,
-.wsSearch {
+.wsQuick button {
   white-space: nowrap;
   color: var(--accent);
   background: var(--mint);
@@ -2040,12 +2060,7 @@ tr:first-child {
   flex-shrink: 0;
   border-radius: 12px;
 }
-.wsQuick b {
-  background: var(--accent);
-  color: white;
-  border-radius: 10px;
-  padding: 2px 6px;
-}
+
 .workspace {
   width: min(94vw, 490px);
   max-height: 88dvh;
@@ -2150,15 +2165,9 @@ tr:first-child {
   margin: 0 0 3px;
 }
 .workspace .primary,
-.workspace .light,
-.wsSearch {
+.workspace .light {
   margin-block: 6px;
   width: 100%;
-}
-.wsSearch {
-  justify-content: flex-start;
-  font-size: 14px;
-  min-height: 46px;
 }
 .workspace .wsActions {
   flex-wrap: wrap;
@@ -2249,7 +2258,7 @@ tr:first-child {
 @media (max-width: 600px) {
   .browser .wsQuick {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 3px;
     padding: 6px 3px;
     background: var(--mint);
@@ -2269,12 +2278,7 @@ tr:first-child {
     width: 19px;
     height: 19px;
   }
-  .browser .wsQuick b {
-    position: absolute;
-    top: 0;
-    right: 5px;
-    font-size: 10px;
-  }
+
   .browser .quick {
     background: var(--white);
     isolation: isolate;
@@ -2528,4 +2532,92 @@ tr:first-child {
   .gallery .quality {
     padding-block: 2px;
   }
+}
+
+.wsEmpty {
+  padding: 28px 10px;
+  text-align: center;
+}
+.wsEmpty > svg {
+  display: block;
+  color: var(--accent);
+  margin: 0 auto 14px;
+  width: 30px;
+  height: 30px;
+}
+.wsEmpty p {
+  max-width: 31ch;
+  margin: 8px auto 0;
+  color: var(--muted);
+}
+.wsSubEmpty {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 6px 0;
+}
+.queueIdle {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.savedRow,
+.historyHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.transferRecord {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 4px 0;
+}
+.savedRow + .savedRow,
+.transferRecord + .transferRecord {
+  border-top: 1px solid var(--line);
+}
+.savedRow .wsRow,
+.transferRecord .wsRow {
+  flex: 1;
+  min-width: 0;
+}
+.savedRow .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.recordActions {
+  display: flex;
+  justify-content: flex-start;
+  padding: 0 0 8px 46px;
+}
+.historyHeader {
+  justify-content: space-between;
+}
+.historyHeader h3 {
+  margin: 0;
+}
+.historyHeader button {
+  color: var(--accent);
+  font-size: 13px;
+  min-height: 42px;
+}
+.recordFolder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 999px;
+  padding: 7px 13px;
+  font-size: 13px;
+  font-weight: 560;
+  min-height: 36px;
+}
+.backupActivity {
+  margin-top: 14px;
+}
+.backupActivity summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 580;
 }

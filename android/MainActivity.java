@@ -212,8 +212,16 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if (video != null) hideVideo();
-        else if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        else if (web != null) {
+            // Let the topmost sheet handle Back before navigating out of a folder.
+            web.evaluateJavascript("(()=>{const dialogs=document.querySelectorAll('dialog[open]');"
+                +"const d=dialogs[dialogs.length-1];if(!d)return false;"
+                +"if(d.dispatchEvent(new Event('cancel',{cancelable:true})))d.close();return true})()", handled -> {
+                    if (isDestroyed() || "true".equals(handled)) return;
+                    if (web.canGoBack()) web.goBack();
+                    else MainActivity.super.onBackPressed();
+                });
+        } else super.onBackPressed();
     }
     @Override protected void onDestroy() {
         manager.unregisterNetworkCallback(changes);

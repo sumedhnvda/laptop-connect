@@ -10,6 +10,18 @@
       name="description"
       content="Browse your Linux computer from Android or a phone browser, send files both ways, and back up folders over Tailscale. Works on Ubuntu, Debian, Fedora, Arch, openSUSE, and Linux servers."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Foldway — Your Linux files on Android" />
+    <meta
+      property="og:description"
+      content="Open a PDF, stream a video or back up your camera roll. Choose which folders your phone can reach over Tailscale."
+    />
+    <meta property="og:url" content="https://foldway.sumedhnavuda.com/" />
+    <meta property="og:image" content="https://foldway.sumedhnavuda.com/foldway-share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Foldway. Your Linux files on Android." />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="mark.svg" />
     <link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="serif.woff2" as="font" type="font/woff2" crossorigin />
@@ -24,8 +36,8 @@
           ><img src="mark.svg" alt="" width="40" height="38" />Foldway</a
         >
         <nav id="nav" aria-label="Main navigation">
-          <a href="#demo">Demo</a><a href="#features">Features</a><a href="#setup">How it works</a
-          ><a href="#faq">FAQ</a
+          <a href="#demo">Demo</a><a href="#compare">Compare</a><a href="#security">Security</a
+          ><a href="#setup">Setup</a
           ><a href="https://github.com/sumedhnvda/laptop-connect" target="_blank" rel="noopener noreferrer"
             >GitHub</a
           >
@@ -80,8 +92,8 @@
           </div>
           <h1>Your Linux files,<br /><em>on Android.</em></h1>
           <p>
-            Browse folders, stream video, and back up photos straight to your Linux machine over
-            Tailscale—no cloud storage required.
+            Forgot to send yourself a file? Search your laptop from your phone and open it wherever you are.
+            Keep your laptop awake and online.
           </p>
           <div class="actions">
             <a class="btn green" href="#download"
@@ -102,7 +114,7 @@
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <path d="m7 10 5 5 5-5"></path></svg
               >Get Foldway</a
-            ><a class="btn outline" href="#demo"
+            ><a class="btn outline" href="foldway.mp4" id="watch" aria-haspopup="dialog"
               ><svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -120,9 +132,10 @@
                   d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"
                 ></path>
                 <circle cx="12" cy="12" r="10"></circle></svg
-              >Try the demo</a
+              >Watch 30s</a
             >
           </div>
+          <a class="proof" href="#setup"><span>Tailscale is built in.</span> See setup steps</a>
         </div>
         <div class="art" aria-hidden="true">
           <svg class="trail" viewBox="0 0 600 510" fill="none">
@@ -172,6 +185,22 @@
           ></span>
         </div>
       </div>
+      <dialog id="film" aria-label="Foldway product demo">
+        <form method="dialog"><button class="icon" aria-label="Close video" autofocus>×</button></form>
+        <video
+          preload="none"
+          playsinline
+          controls
+          aria-label="Foldway on Android, with instrumental music"
+          aria-describedby="film-text"
+          src="foldway.mp4"
+        ></video>
+        <p id="film-text">
+          In Foldway on Android, search for “trip” and tap Trip itinerary.pdf to open it. To pair, sign in to
+          Tailscale on both devices, match the codes and approve on Linux. Phone access starts read-only.
+          Choose shared folders and change permissions from your laptop.
+        </p>
+      </dialog>
       <section id="demo" class="wrap demo">
         <div class="democopy">
           <div class="eyebrow">Interactive demo</div>
@@ -335,6 +364,152 @@
           >
         </dialog>
       </section>
+      <section class="wrap choices" id="compare" aria-labelledby="choice-title">
+        <div class="eyebrow">Everyday tasks</div>
+        <h2 id="choice-title">What changes with <em>Foldway?</em></h2>
+        <p class="lead">
+          Once you’ve paired your devices, you can leave home without deciding which files to take.
+        </p>
+        <table class="workflows" aria-labelledby="choice-title">
+          <thead>
+            <tr>
+              <th scope="col">Task</th>
+              <th scope="col">A common approach</th>
+              <th scope="col">
+                <span><img src="mark.svg" width="28" height="28" alt="" />With Foldway</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Get a PDF on the go</th>
+              <td>Email yourself a copy before leaving, then find the attachment on your phone.</td>
+              <td>Search your laptop from Android and tap the PDF, even after you’ve left.</td>
+            </tr>
+            <tr>
+              <th scope="row">Set up remote access</th>
+              <td>
+                Set up a network share, connect to Tailscale and enter the server address in a file manager.
+              </td>
+              <td>Sign in to Tailscale inside Foldway, select your laptop and approve the matching code.</td>
+            </tr>
+            <tr>
+              <th scope="row">Watch a large video</th>
+              <td>
+                Copy the video to your phone before watching it. The file takes up space on both devices.
+              </td>
+              <td>Stream from your laptop without storing the whole video on your phone.</td>
+            </tr>
+            <tr>
+              <th scope="row">Back up photos</th>
+              <td>Plug in a cable and copy new photos to your laptop by hand.</td>
+              <td>Choose your camera folder once. Foldway backs up new photos over Wi-Fi.</td>
+            </tr>
+            <tr>
+              <th scope="row">Control phone access</th>
+              <td>With a shared login, changing permissions affects every device using it.</td>
+              <td>Each phone starts read-only. Enable uploads or disconnect one phone at a time.</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="compare-foot">
+          <p>
+            Remote access requires an awake, online Linux computer. Each row shows one common way to do the
+            task.
+          </p>
+          <a class="text speed-link" href="#speed">See search benchmarks</a>
+        </div>
+      </section>
+      <section class="wrap" id="speed" aria-labelledby="speed-title">
+        <div class="eyebrow">Search speed · Foldway vs. File Browser</div>
+        <h2 id="speed-title">Find a file among <em>15,000.</em></h2>
+        <p class="lead">
+          We compared Foldway with <a href="https://github.com/filebrowser/filebrowser">File Browser</a>, a
+          self-hosted web file manager. We timed how long the same laptop took to return all ten matches for
+          each search. Foldway reuses folder listings and checks them for changes, so later searches take less
+          work.
+        </p>
+        <div class="bench">
+          <div class="metrics" role="group" aria-label="Choose a task to compare">
+            <button type="button" aria-pressed="true" data-task="repeatSearch">
+              <strong>89.9×</strong> faster follow-up searches
+            </button>
+            <button type="button" aria-pressed="false" data-task="firstSearch">
+              <strong>7.7×</strong> faster first search
+            </button>
+            <button type="button" aria-pressed="false" data-task="listFolder">
+              <strong>1.8×</strong> faster folder listings
+            </button>
+          </div>
+          <div class="plot" aria-live="polite" aria-atomic="true">
+            <h3 id="task-name">Follow-up filename search</h3>
+            <p id="task-detail">Five rounds of 30 different queries after the initial scan.</p>
+            <div class="reading">Foldway <strong id="our-time">1.11 ms</strong></div>
+            <div class="scale" aria-hidden="true"><div id="our-bar"></div></div>
+            <div class="reading">File Browser <strong id="their-time">99.82 ms</strong></div>
+            <div class="scale" aria-hidden="true"><div></div></div>
+            <p class="axis">Median response time on the laptop · Shorter is faster</p>
+          </div>
+        </div>
+        <div class="method">
+          <p>
+            Foldway 1.7.2 and File Browser 2.63.23. These figures cover the laptop’s response only. Your
+            connection and phone also affect how quickly results appear.
+          </p>
+          <details>
+            <summary>See the test method and all results</summary>
+            <table>
+              <caption>
+                Median time to receive the complete response
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Task</th>
+                  <th scope="col">Foldway</th>
+                  <th scope="col">File Browser</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">First search</th>
+                  <td>13.31 ms</td>
+                  <td>102.08 ms</td>
+                </tr>
+                <tr>
+                  <th scope="row">Follow-up search</th>
+                  <td>1.11 ms</td>
+                  <td>99.82 ms</td>
+                </tr>
+                <tr>
+                  <th scope="row">List 150 files</th>
+                  <td>1.23 ms</td>
+                  <td>2.22 ms</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>
+              We tested on 19 December 2026 with an Intel Core i5-12450H on Fedora 44 and Node.js 24.14.1.
+              Both services used the same 100 folders of 150 synthetic text files. We started both services
+              afresh for each of five rounds and left the OS disk cache intact. Each round included one
+              initial search, 30 more searches with new terms, then 30 folder listings.
+            </p>
+            <p>
+              We alternated request order, allowed gzip and timed authenticated HTTP requests on localhost
+              through receipt of the full response. We checked every returned path. The ratios use unrounded
+              medians. File Browser streams matches and may show the first result sooner than the full
+              response. Foldway limits search work to about six seconds, 60,000 entries or 400 matches. Larger
+              trees and other workloads can give different results.
+            </p>
+            <p>
+              <a href="benchmarks.json" download>Raw timings (JSON)</a> ·
+              <a href="compare.mjs" download>Test script</a> ·
+              <a href="https://github.com/filebrowser/filebrowser/releases/tag/v2.63.23"
+                >File Browser release</a
+              >
+            </p>
+          </details>
+        </div>
+      </section>
       <section class="wrap split" id="features">
         <div class="side">
           <div class="eyebrow">Features</div>
@@ -471,8 +646,8 @@
               >Organize your storage
             </summary>
             <p>
-              Check free space per drive, find exact byte duplicates, and copy, rename, move, or restore
-              items from Trash. Permanent deletion stays on Linux.
+              Check free space per drive, find exact byte duplicates, and copy, rename, move, or restore items
+              from Trash. Permanent deletion stays on Linux.
             </p>
           </details>
           <details>
@@ -497,8 +672,8 @@
               >Per-device permissions
             </summary>
             <p>
-              Approve each phone with a matching six-digit code. New phones start read-only; enable uploads
-              or file management separately per device.
+              Approve each phone with a matching six-digit code. New phones start read-only; enable uploads or
+              file management separately per device.
             </p>
           </details>
         </div>
@@ -529,7 +704,10 @@
                   <path d="M20.054 15.987H3.946"></path></svg
               ></b>
               <h3>Choose what to share</h3>
-              <p>On Linux, pick the folders or drives to share and select <strong>Connect Android</strong>.</p>
+              <p>
+                Home is selected by default. Use <strong>Edit folders</strong> to narrow access, then select
+                <strong>Connect Android</strong>.
+              </p>
             </li>
             <li>
               <b
@@ -550,7 +728,10 @@
                   <path d="M12 18h.01"></path></svg
               ></b>
               <h3>Sign in on both devices</h3>
-              <p>Sign in with the same personal Tailscale account on Linux and Android, then pick your computer.</p>
+              <p>
+                Use the same personal Tailscale account on both devices. Foldway includes the Android
+                connector. Pick your computer in the app.
+              </p>
             </li>
             <li>
               <b
@@ -573,13 +754,55 @@
                   <path d="m9 12 2 2 4-4"></path></svg
               ></b>
               <h3>Match the six digits</h3>
-              <p>Confirm the six-digit code matches and approve your phone on Linux.</p>
+              <p>
+                Check both codes, then select <strong>Approve phone</strong> on Linux. Leave the computer
+                awake and online for remote access.
+              </p>
             </li>
           </ol>
+          <div class="security" id="security">
+            <div>
+              <div class="eyebrow">Security &amp; privacy</div>
+              <h2>You choose <em>who gets in.</em></h2>
+              <p>
+                <a href="https://tailscale.com/docs/reference/connection-types"
+                  >Tailscale encrypts the connection</a
+                >
+                between your devices, even when it uses a relay. Your laptop serves your files without
+                uploading your library to Foldway.
+              </p>
+              <p>
+                Disconnect one phone or stop sharing with everyone from Linux. Copies already downloaded stay
+                on the phone.
+              </p>
+            </div>
+            <div class="permissions">
+              <h3>What a new phone can do</h3>
+              <dl>
+                <div>
+                  <dt>Browse &amp; download</dt>
+                  <dd>Allowed</dd>
+                </div>
+                <div>
+                  <dt>Upload &amp; create folders</dt>
+                  <dd>Off by default</dd>
+                </div>
+                <div>
+                  <dt>Rename, move &amp; trash</dt>
+                  <dd>Off by default</dd>
+                </div>
+                <div>
+                  <dt>Empty Trash</dt>
+                  <dd>Linux only</dd>
+                </div>
+              </dl>
+              <p>Grant uploads and file management separately for each phone.</p>
+            </div>
+          </div>
         </div>
       </section>
       <section class="wrap" id="download">
-        <div class="eyebrow">Version 1.7.2 · Open source</div>
+        <div class="eyebrow">Version 1.7.3 · Open source</div>
         <h2>Get <em>Foldway.</em></h2>
         <p>
           Install the Android app and a Linux companion, or browse the source on
@@ -607,7 +830,7 @@
             </svg>
             <h3>Android</h3>
             <p>Android 8+ · ARM64</p>
-            <a class="btn green" id="apk" download href="downloads/Foldway-1.7.2.apk">
+            <a class="btn green" id="apk" download href="downloads/Foldway-1.7.3.apk">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -655,7 +878,7 @@
             </svg>
             <h3>Linux desktop</h3>
             <p>Ubuntu, Debian, Fedora, Arch, openSUSE · x86-64</p>
-            <a class="btn dark" download href="downloads/Foldway-1.7.2-source.tar.gz"
+            <a class="btn dark" download href="downloads/Foldway-1.7.3-source.tar.gz"
               ><svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -682,21 +905,35 @@
                 </button>
                 <button type="button" role="tab" aria-selected="false" data-distro="fedora">Fedora</button>
                 <button type="button" role="tab" aria-selected="false" data-distro="arch">Arch</button>
-                <button type="button" role="tab" aria-selected="false" data-distro="opensuse">openSUSE</button>
+                <button type="button" role="tab" aria-selected="false" data-distro="opensuse">
+                  openSUSE
+                </button>
                 <button type="button" role="tab" aria-selected="false" data-distro="other">Other</button>
               </div>
               <p class="distronote" id="distroNote">
                 Requires Node.js 22.14+, npm, Python 3, and curl. Auto-detects GTK, zenity, or kdialog.
               </p>
               <div class="codebox">
-                <pre id="distroDeps">sudo apt update && sudo apt install -y nodejs npm python3 curl zenity</pre>
-                <button type="button" class="copybtn" data-copy="distroDeps" aria-label="Copy dependency command">
+                <pre id="distroDeps">
+sudo apt update && sudo apt install -y nodejs npm python3 curl zenity</pre>
+                <button
+                  type="button"
+                  class="copybtn"
+                  data-copy="distroDeps"
+                  aria-label="Copy dependency command"
+                >
                   Copy
                 </button>
               </div>
               <div class="codebox">
-                <pre id="distroInstall">tar -xzf Foldway-1.7.2-source.tar.gz && cd Foldway && ./install.sh</pre>
-                <button type="button" class="copybtn" data-copy="distroInstall" aria-label="Copy install command">
+                <pre id="distroInstall">
+tar -xzf Foldway-1.7.3-source.tar.gz && cd Foldway && ./install.sh</pre>
+                <button
+                  type="button"
+                  class="copybtn"
+                  data-copy="distroInstall"
+                  aria-label="Copy install command"
+                >
                   Copy
                 </button>
               </div>
@@ -723,7 +960,7 @@
             </svg>
             <h3>Linux CLI</h3>
             <p>Headless servers &amp; VMs · x86-64</p>
-            <a class="btn dark" download href="downloads/Foldway-CLI-1.7.2-linux-x86_64.tar.gz"
+            <a class="btn dark" download href="downloads/Foldway-CLI-1.7.3-linux-x86_64.tar.gz"
               ><svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -746,7 +983,8 @@
               <summary>Run on a server</summary>
               <p>Requires glibc, Node.js 22.14+, and Python 3. Extract and share a folder:</p>
               <div class="codebox">
-                <pre id="cliInstall">tar -xzf Foldway-CLI-1.7.2-linux-x86_64.tar.gz && cd Foldway-CLI-1.7.2-linux-x86_64 && ./foldway-cli serve --folder ~/Shared</pre>
+                <pre id="cliInstall">
+tar -xzf Foldway-CLI-1.7.3-linux-x86_64.tar.gz && cd Foldway-CLI-1.7.3-linux-x86_64 && ./foldway-cli serve --folder ~/Shared</pre>
                 <button type="button" class="copybtn" data-copy="cliInstall" aria-label="Copy CLI command">
                   Copy
                 </button>
@@ -754,6 +992,7 @@
             </details>
           </article>
         </div>
+        <a class="text checksums" download href="downloads/SHA256SUMS">Verify downloads (SHA-256)</a>
       </section>
       <section class="wrap split" id="faq">
         <div class="side">
@@ -771,8 +1010,8 @@
           <details>
             <summary>Where are my files stored?</summary>
             <p>
-              Only on your own drives. Foldway never uploads your library to a cloud service or Foldway
-              server.
+              Your originals stay on Linux. Saving offline or downloading puts a copy on your phone. Android
+              backups copy files to your chosen Linux folder.
             </p>
           </details>
           <details>
@@ -796,7 +1035,7 @@
         ><span>Linux + Android</span><a href="#features">Features</a><a href="#download">Downloads</a
         ><a href="https://github.com/sumedhnvda/laptop-connect" target="_blank" rel="noopener noreferrer"
           >GitHub</a
-        ><a download href="downloads/SHA256SUMS">SHA256SUMS</a>
+        ><a href="#faq">FAQ</a>
       </div>
     </footer>
   </body>

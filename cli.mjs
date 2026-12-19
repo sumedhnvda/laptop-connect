@@ -19,8 +19,6 @@ const usage = `Foldway · Linux server
   foldway-cli uploads DEVICE on|off
   foldway-cli manage DEVICE on|off
   foldway-cli revoke DEVICE
-  foldway-cli inbox
-  foldway-cli send DEVICE FILE
   foldway-cli trash
   foldway-cli restore ENTRY
   foldway-cli purge ENTRY --permanent
@@ -243,25 +241,6 @@ async function main() {
   }
   const control = await connect()
   let state = await control()
-  if (cmd === 'inbox') {
-    requireThat(!args.length)
-    const { inbox } = await control.workspace({ op: 'status' })
-    if (!inbox.length) console.log('Inbox is empty.')
-    for (const item of inbox) console.log(clean(item.from) + '  ' + clean(item.file.path))
-    return
-  }
-  if (cmd === 'send') {
-    requireThat(args.length === 2)
-    const absolute = path.resolve(args[1])
-    const index = state.roots.findIndex((r) => absolute.startsWith(r + '/'))
-    requireThat(index !== -1, 'Choose a shared file.')
-    await control.workspace({
-      op: 'send',
-      to: args[0],
-      path: index + absolute.slice(state.roots[index].length),
-    })
-    return console.log('File available in the device inbox while sharing stays on, for up to 24 hours.')
-  }
   if (['trash', 'restore', 'purge'].includes(cmd)) {
     const { items } = await control.workspace({ op: 'trashList' })
     if (cmd === 'trash') {

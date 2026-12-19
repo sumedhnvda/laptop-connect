@@ -7,8 +7,8 @@ This preview uses the same Android app as the desktop. Run it as an ordinary Lin
 Use Linux x86-64 with glibc, Node.js 22.14 or newer, and Python 3 for atomic moves. FFmpeg and FFprobe are optional for converted video playback. Keep the extracted folder in place while the user service is installed.
 
 ```sh
-tar -xzf Foldway-CLI-1.7.2-linux-x86_64.tar.gz
-cd Foldway-CLI-1.7.2-linux-x86_64
+tar -xzf Foldway-CLI-1.7.3-linux-x86_64.tar.gz
+cd Foldway-CLI-1.7.3-linux-x86_64
 mkdir -p "$HOME/.local/bin" "$HOME/Shared"
 ln -s "$PWD/foldway-cli" "$HOME/.local/bin/foldway-cli"
 ./foldway-cli serve --name Media --folder "$HOME/Shared"
@@ -49,8 +49,6 @@ Repeat `--folder` to share additional folders. Use `--browser` instead of the de
 - To operate an installed Foldway desktop service on the same machine, add `--desktop` to status, login or device commands. The CLI server and desktop use different state directories.
 - This preview includes native dependencies for the build machine's architecture. For another Linux architecture, build from source on that host using `npm ci`, `npm run build`, `./connector/build.sh` and `./pack-cli.sh`.
 
-## Inbox and trash
-
-Run `./foldway-cli send DEVICE /absolute/path/to/file` to send an existing shared file to one paired device. Run `./foldway-cli inbox` in a private terminal to see shared file paths. File offers expire after 24 hours or when the server restarts.
+## Trash
 
 Use `./foldway-cli trash` to list entry IDs, then `./foldway-cli restore ENTRY` to restore an item to its original location. Restore requires the original folder to exist and the original name to be free. Only the local owner can permanently delete an entry with `./foldway-cli purge ENTRY --permanent`.

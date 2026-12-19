@@ -4,7 +4,6 @@ import {
   ArrowUp,
   ArrowDownUp,
   Laptop,
-  Smartphone,
   HardDrive,
   ChevronRight,
   CloudUpload,
@@ -14,44 +13,40 @@ import {
   X,
   Copy,
   Folder,
-  Inbox,
   File,
   RefreshCw,
-  Check,
   Pencil,
   FolderInput,
   Pause,
   Play,
   WifiOff,
   CircleAlert,
+  Settings2,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Check,
 } from 'lucide-react'
 import { bytes, IconBtn } from './common'
 const tasks = window.LibraryTasks
 const labels = {
-  devices: 'My devices',
+  devices: 'Devices',
   jobs: 'Transfers',
   offline: 'Offline files',
   sync: 'Backup & sync',
-  storage: 'Storage',
+  storage: 'Laptop storage',
   duplicates: 'Find duplicates',
   trash: 'Trash',
-  inbox: 'Inbox',
   manage: 'Manage item',
-  send: 'Send to device',
   copy: 'Copy to',
   move: 'Move to',
   rename: 'Rename',
   search: 'Search all laptops',
-  relay: 'Send to laptop',
+  relay: 'Copy to laptop',
 }
 const links = [
-  ['devices', Laptop],
-  ['jobs', ArrowDownUp],
-  ['offline', WifiOff],
-  ['sync', CloudUpload],
-  ['inbox', Inbox],
-  ['storage', HardDrive],
-  ['trash', Trash2],
+  ['offline', WifiOff, 'Offline'],
+  ['jobs', ArrowDownUp, 'Transfers'],
+  ['sync', CloudUpload, 'Backup'],
 ]
 const local = () => (tasks ? JSON.parse(tasks.status()) : { jobs: [], rules: [] })
 const peerName = (id) => localStorage.getItem('lc.host.' + id) || id
@@ -107,43 +102,16 @@ function Disk({ disk, icon = Laptop, name, desc, action }) {
   )
 }
 
-export function QuickTools({ status, launch }) {
-  const [count, set] = useState(0)
-  useEffect(() => {
-    let alive = true
-    const update = async () => {
-      try {
-        if (!document.hidden) {
-          const ws = await request(status.device?.id, 'workspace', { op: 'status' })
-          if (alive) set(ws.inbox.length)
-        }
-      } catch {}
-    }
-    update()
-    const id = setInterval(update, 30000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [status.device?.id])
+export function QuickTools({ launch }) {
+  if (!tasks) return null
   return (
     <div className="wsQuick">
-      {links
-        .slice(0, 5)
-        .filter(([key]) => tasks || ['devices', 'inbox'].includes(key))
-        .map(([key, Icon]) => (
-          <button key={key} onClick={() => launch(key)}>
-            <Icon size={16} />
-            {key === 'sync'
-              ? 'Backup'
-              : key === 'devices'
-                ? 'Devices'
-                : key === 'offline'
-                  ? 'Offline'
-                  : labels[key]}
-            {key === 'inbox' && count > 0 && <b>{count}</b>}
-          </button>
-        ))}
+      {links.map(([key, Icon, title]) => (
+        <button key={key} onClick={() => launch(key)}>
+          <Icon size={16} />
+          {title}
+        </button>
+      ))}
     </div>
   )
 }
@@ -167,7 +135,21 @@ export function OfflineAccess() {
   )
 }
 
-export function Workspace({ initial = 'devices', status, folder = '0', item, close, refresh, choose, open }) {
+export function Workspace({
+  initial = 'devices',
+  status,
+  folder = '0',
+  item,
+  close,
+  refresh,
+  choose,
+  open,
+  switchLaptop,
+  settings,
+  offline,
+}) {
+  const selection = item
+  const trail = useRef([])
   const target = status?.device?.id
   const [tab, go] = useState(initial),
     [back, stack] = useState([]),
@@ -180,11 +162,11 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
   const [text, edit] = useState(''),
     [wifi, toggle] = useState(true)
   const [results, show] = useState([]),
-    [selection, pick] = useState(item),
     [dest, navigate] = useState(folder),
     [dirs, list] = useState([])
   const [recipient, sendTo] = useState(null),
-    [confirm, ask] = useState(null)
+    [confirm, ask] = useState(null),
+    [scanned, setScanned] = useState(false)
   const dialog = useRef(),
     seq = useRef(0)
   const call = (op, extra = {}) => request(target, 'workspace', { op, ...extra })
@@ -194,15 +176,19 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
     ask(null)
     edit('')
     show([])
+    setScanned(false)
     seq.current++
     wait(false)
   }
   function push(next) {
+    trail.current = []
     clear()
     stack([...back, tab])
     go(next)
   }
   function pop() {
+    if (confirm) return ask(null)
+    if (picker && trail.current.length) return change(trail.current.pop(), false)
     if (!back.length) return close()
     clear()
     go(back.at(-1))
@@ -232,23 +218,25 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
     return () => el.close()
   }, [])
   useEffect(() => {
-    if (!tasks) return
+    if (!tasks || !['jobs', 'offline', 'sync'].includes(tab)) return
     const poll = () => set(local())
+    poll()
     const id = setInterval(poll, 1000)
     return () => clearInterval(id)
-  }, [])
+  }, [tab])
   useEffect(() => {
     dialog.current.scrollTop = 0
     if (!status) return
     let live = true
     if (!['offline', 'jobs'].includes(tab)) reload().catch((e) => live && warn(e.message))
     if (tab === 'trash') run(async () => show((await call('trashList')).items))
-    if (['devices', 'send', 'search'].includes(tab)) {
+    if (tab === 'search' || (tab === 'manage' && tasks && target && !selection.dir)) {
       const load = async () => {
         const items = target ? await computers() : [{ id: '', name: status.host, online: true }]
+        if (tab === 'manage' && !items.some(d => d.online && d.id !== target)) return
         const sorted = await Promise.all(
           items.map(async (d) => {
-            if (!d.online) return d
+            if (!d.online || (tab === 'manage' && d.id === target)) return d
             try {
               return {
                 ...d,
@@ -263,10 +251,8 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
       }
       load().catch((e) => live && warn(e.message))
     }
-    const timer = tab === 'inbox' ? setInterval(() => reload().catch(() => {}), 5000) : null
     return () => {
       live = false
-      clearInterval(timer)
     }
   }, [tab])
   const remote = tab === 'relay' ? recipient?.id : target
@@ -293,12 +279,17 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
     const err = tasks.command(j.id, op)
     warn(err)
     set(local())
-    if (op === 'scan' && !err) notify('Checking your folders. See Transfers for progress.')
+    if (op === 'scan' && !err) notify('Checking for new files…')
   }
-  function change(key) {
+  function change(key, remember = true) {
+    if (remember && key !== dest) {
+      if (trail.current.at(-1) === key) trail.current.pop()
+      else trail.current.push(dest)
+    }
     navigate(key)
     warn('')
     show([])
+    setScanned(false)
     notify('')
   }
   function manage(op, extra = {}) {
@@ -334,13 +325,29 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
         ) : dirs.length ? (
           dirs.map((d) => <Row icon={Folder} name={d.name} key={d.path} action={() => change(d.path)} />)
         ) : (
-          <p>No subfolders</p>
+          <p className="wsSubEmpty">No subfolders here — you can use this folder directly.</p>
         )}
       </div>
     </section>
   )
-  const inbox = ws?.inbox || []
-  const entries = state.jobs.filter((j) => tab !== 'offline' || (j.kind === 'Offline' && j.state === 'Done'))
+  const saved = (j) => j.kind === 'Offline' && j.state === 'Done'
+  const entries = state.jobs.filter((j) => (tab === 'offline' ? j.kind === 'Offline' : !saved(j) && !j.rule))
+  const completed = entries.filter((j) => j.state === 'Done')
+  const ongoing = entries.filter((j) => j.state !== 'Done')
+  const backups = state.jobs.filter((j) => j.rule)
+  function clearHistory() {
+    const ids = completed.map((j) => j.id)
+    ask({
+      title: 'Clear transfer history?',
+      note: 'Only completed entries will disappear. Your files and offline copies will stay where they are.',
+      button: 'Clear history',
+      yes: () => {
+        const failed = ids.map((id) => tasks.command(id, 'remove')).some(Boolean)
+        if (failed) warn('Some entries could not be cleared.')
+        set(local())
+      },
+    })
+  }
   const buttons = (j) =>
     j.state === 'Done' ? null : j.state === 'Paused' || j.state === 'Failed' ? (
       <button onClick={() => cmd(j, 'resume')}>
@@ -353,11 +360,72 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
         Pause
       </button>
     )
-  function sent(file, to) {
-    run(async () => {
-      await call('send', { path: file.path, to })
-      notify('Sent to the device inbox. Available for 24 hours while sharing stays on.')
-    })
+  function transfer(j) {
+    const done = j.state === 'Done'
+    const download = j.kind === 'Download' || j.kind === 'Offline'
+    const direction =
+      j.kind === 'Offline' ? 'Saving offline' : download ? 'Download' : j.kind === 'Send' ? 'Copy' : 'Upload'
+    const device = peerName(j.target)
+    const when = done
+      ? new Date(j.finished || j.created).toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+        })
+      : ''
+    const statusText = done
+      ? [
+          j.duplicate
+            ? 'Already backed up'
+            : !download && j.target === target && j.path
+              ? 'Saved to ' + dirLabel(j.path, status.places)
+              : direction + (download ? ' from ' : ' to ') + device,
+          when,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : direction + ' · ' + j.state + (j.size > 0 ? ' · ' + bytes(j.offset) + ' of ' + bytes(j.size) : '')
+    return (
+      <section className={done ? 'transferRecord' : 'wsCard'} key={j.id}>
+        <Row
+          icon={j.state === 'Failed' ? CircleAlert : download ? ArrowDownToLine : ArrowUpFromLine}
+          name={j.name}
+          desc={statusText}
+        />
+        {!done && <progress value={j.size > 0 ? j.offset : undefined} max={Math.max(j.size, 1)} />}
+        {j.error && <p>{j.error}</p>}
+        {!done && (
+          <div className="wsActions">
+            {buttons(j)}
+            <button
+              onClick={() =>
+                ask({
+                  title: 'Cancel transfer?',
+                  note: j.name + ' will be removed from the queue.',
+                  button: 'Cancel transfer',
+                  yes: () => cmd(j, 'remove'),
+                })
+              }
+            >
+              Cancel transfer
+            </button>
+          </div>
+        )}
+        {done && !download && j.file && j.target === target && !j.rule && (
+          <div className="recordActions">
+            <button
+              className="recordFolder"
+              onClick={() => {
+                close()
+                open({ dir: true, path: j.path })
+              }}
+            >
+              <Folder size={15} />
+              Open folder
+            </button>
+          </div>
+        )}
+      </section>
+    )
   }
   async function find(id) {
     const sets = await Promise.all(
@@ -377,42 +445,9 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
     )
     if (id === seq.current) show(sets)
   }
-  const messages = (
-    <>
-      {!inbox.length && <p>Your inbox is empty.</p>}
-      {inbox.map((m) => (
-        <section key={m.id} className="wsCard">
-          <small>
-            From {m.from} · expires {new Date(m.expires).toLocaleTimeString()}
-          </small>
-          <Row
-            name={m.file.name}
-            desc={dirLabel(m.file.path, status.places)}
-            action={() => {
-              close()
-              open(m.file)
-            }}
-          />
-          {target && tasks && (
-            <button
-              className="light"
-              onClick={() => {
-                tasks.download(target, m.file.path, m.file.name, false)
-                push('jobs')
-              }}
-            >
-              Download
-            </button>
-          )}
-          <button onClick={() => run(async () => update(await call('dismiss', { id: m.id })))}>
-            Dismiss
-          </button>
-        </section>
-      ))}
-    </>
-  )
   return (
     <dialog
+      aria-label={labels[tab]}
       className="workspace"
       ref={dialog}
       onCancel={(e) => {
@@ -424,15 +459,15 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
       }}
     >
       <header>
-        {back.length > 0 && (
+        {(back.length > 0 || tab === 'jobs' || picker) && (
           <IconBtn label="Back" onClick={pop}>
             <ArrowLeft size={20} />
           </IconBtn>
         )}
         <h2>{labels[tab]}</h2>
-        <IconBtn label="Close" onClick={close}>
+        {(tab !== 'jobs' || back.length > 0) && <IconBtn label="Close" onClick={close}>
           <X size={20} />
-        </IconBtn>
+        </IconBtn>}
       </header>
       <article>
         {error && <p role="alert">{error}</p>}
@@ -465,72 +500,15 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
           <>
             {tab === 'devices' && (
               <>
-                {target && (
-                  <button className="wsSearch" onClick={() => push('search')}>
-                    <Search size={17} />
-                    Search all laptops
-                  </button>
-                )}
-                {tasks && (
-                  <Disk
-                    disk={state}
-                    name={window.LaptopTransfers?.model() || 'This phone'}
-                    icon={Smartphone}
-                    desc="This phone"
-                    action={() => push('offline')}
-                  />
-                )}
-                {all.map((d) => (
-                  <Disk
-                    key={d.id}
-                    name={d.ws?.host || localStorage.getItem('lc.host.' + d.id) || d.name}
-                    disk={d.ws?.storage[0]}
-                    desc={
-                      d.name +
-                      ' · ' +
-                      (!d.online
-                        ? 'Offline'
-                        : d.ws
-                          ? d.id === target
-                            ? 'Selected'
-                            : 'Online'
-                          : 'Pair or reconnect')
-                    }
-                    action={
-                      target && d.online && d.id !== target
-                        ? () => choose(d.id)
-                        : d.ws
-                          ? () => push('storage')
-                          : null
-                    }
-                  />
-                ))}
-                {ws?.peers
-                  .filter((d) => d.key !== 'desktop')
-                  .map((d) => (
-                    <Row
-                      key={d.key}
-                      icon={Smartphone}
-                      name={d.name}
-                      desc={'Last active ' + new Date(d.last).toLocaleString()}
-                    />
-                  ))}
-                <h3>{status.host}</h3>
-                {links
-                  .slice(1)
-                  .filter(([k]) => !['jobs', 'offline', 'sync'].includes(k) || tasks)
-                  .map(([k, Icon]) => (
-                    <Row
-                      key={k}
-                      icon={Icon}
-                      name={labels[k]}
-                      action={() => {
-                        navigate(folder)
-                        push(k)
-                      }}
-                      desc={k === 'inbox' && inbox.length ? inbox.length + ' waiting' : ''}
-                    />
-                  ))}
+                <Row
+                  icon={Laptop}
+                  name={status.host}
+                  desc={offline ? 'Offline' : 'Connected · View storage'}
+                  action={() => push('storage')}
+                />
+                {switchLaptop && <Row icon={RefreshCw} name="Switch laptop" action={switchLaptop} />}
+                {target && <Row icon={Search} name="Search all laptops" action={() => push('search')} />}
+                {settings && <Row icon={Settings2} name="Settings" action={settings} />}
               </>
             )}
             {tab === 'search' && (
@@ -551,6 +529,13 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                     Search
                   </button>
                 </form>
+                {!busy && !results.length && (
+                  <div className="wsEmpty">
+                    <Search />
+                    <b>Search all paired computers</b>
+                    <p>Enter a file or folder name to search every online laptop and server at once.</p>
+                  </div>
+                )}
                 {results.map(({ d, items, partial, offline }) => (
                   <section key={d.id}>
                     <h3>
@@ -581,93 +566,70 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                 ))}
               </>
             )}
-            {(tab === 'jobs' || tab === 'offline') && (
+            {tab === 'offline' && (
               <>
-                {tab === 'offline' ? (
-                  <>
-                    <p>Private copies on this phone. Open them even when your laptop is asleep.</p>
-                    <Disk name="Phone storage" disk={state} icon={Smartphone} />
-                  </>
-                ) : (
-                  <div className="wsActions">
-                    <button className="light" onClick={() => tasks.notifications()}>
-                      Enable notifications
-                    </button>
-                    <button
-                      onClick={() => {
-                        for (const j of entries)
-                          if (j.state === 'Done' && j.kind !== 'Offline') cmd(j, 'remove')
-                      }}
-                    >
-                      Clear finished
-                    </button>
+                {!entries.length && (
+                  <div className="wsEmpty">
+                    <WifiOff />
+                    <b>No offline files yet</b>
+                    <p>
+                      Open a file’s ⋯ menu and choose Save offline. You can open it here even if your laptop
+                      is asleep.
+                    </p>
                   </div>
                 )}
-                {!entries.length && (
-                  <p>
-                    {tab === 'offline'
-                      ? 'Use the file menu and choose Save offline.'
-                      : 'Your uploads and downloads will appear here.'}
-                  </p>
-                )}
-                {entries.map((j) => (
-                  <section className="wsCard" key={j.id}>
+                {ongoing.map(transfer)}
+                {completed.map((j) => (
+                  <div className="savedRow" key={j.id}>
                     <Row
-                      icon={j.state === 'Failed' ? CircleAlert : j.state === 'Done' ? Check : ArrowDownUp}
                       name={j.name}
-                      desc={
-                        j.kind +
-                        ' · ' +
-                        peerName(j.target) +
-                        ' · ' +
-                        (j.duplicate ? 'Already backed up' : j.state)
-                      }
+                      desc={[peerName(j.target), j.size >= 0 ? bytes(j.size) : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      action={() => cmd(j, 'open')}
                     />
-                    {j.state !== 'Done' && (
-                      <progress value={j.size > 0 ? j.offset : undefined} max={Math.max(j.size, 1)} />
-                    )}
-                    <small>
-                      {j.size >= 0 ? bytes(j.offset) + ' / ' + bytes(j.size) + ' · ' : ''}
-                      {new Date(j.created).toLocaleString()}
-                    </small>
-                    {j.error && <p>{j.error}</p>}
-                    <div className="wsActions">
-                      {buttons(j)}
-                      {j.state === 'Done' && j.kind === 'Offline' && (
-                        <button className="light" onClick={() => cmd(j, 'open')}>
-                          Open
-                        </button>
-                      )}
-                      {j.file && j.target === target && (
-                        <button
-                          onClick={() => {
-                            pick({ name: j.name, path: j.file })
-                            push('send')
-                          }}
-                        >
-                          Send
-                        </button>
-                      )}
-                      <button
-                        onClick={() =>
-                          j.state === 'Done' && j.kind !== 'Offline'
-                            ? cmd(j, 'remove')
-                            : ask({
-                                title: j.name,
-                                note:
-                                  j.state === 'Done'
-                                    ? 'Only the offline copy will be removed.'
-                                    : 'Cancel this transfer and remove it from the queue?',
-                                button: 'Remove',
-                                yes: () => cmd(j, 'remove'),
-                              })
-                        }
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </section>
+                    <IconBtn
+                      label={'Remove offline copy of ' + j.name}
+                      onClick={() =>
+                        ask({
+                          title: 'Remove offline copy?',
+                          note: j.name + ' will stay on your laptop.',
+                          button: 'Remove copy',
+                          yes: () => cmd(j, 'remove'),
+                        })
+                      }
+                    >
+                      <Trash2 size={17} />
+                    </IconBtn>
+                  </div>
                 ))}
+              </>
+            )}
+            {tab === 'jobs' && (
+              <>
+                {!entries.length && (
+                  <div className="wsEmpty">
+                    <ArrowDownUp />
+                    <b>Nothing transferred yet</b>
+                    <p>Nothing in the queue. Uploads and downloads will appear here.</p>
+                  </div>
+                )}
+                {!!ongoing.length && (
+                  <>
+                    <h3>In queue</h3>
+                    {ongoing.map(transfer)}
+                  </>
+                )}
+                {!!completed.length && (
+                  <>
+                    {!ongoing.length && <p className="queueIdle">Nothing in the queue right now.</p>}
+                    <div className="historyHeader">
+                      <h3>Completed</h3>
+                      <button onClick={clearHistory}>Clear history</button>
+                    </div>
+                    {completed.map(transfer)}
+                  </>
+                )}
               </>
             )}
             {tab === 'sync' && (
@@ -696,7 +658,14 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                 ) : (
                   <p>Enable uploads on the laptop to start.</p>
                 )}
-                <h3>Active folders</h3>
+                {!state.rules.length && (
+                  <div className="wsEmpty">
+                    <CloudUpload />
+                    <b>No backup folders set up yet</b>
+                    <p>Pick a laptop destination above and choose a phone folder to back up automatically.</p>
+                  </div>
+                )}
+                {!!state.rules.length && <h3>Active folders</h3>}
                 {state.rules.map((rule) => (
                   <section className="wsCard" key={rule.id}>
                     <b>{rule.name}</b>
@@ -728,15 +697,20 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                     Sync now
                   </button>
                 )}
+                {!!backups.length && (
+                  <details className="backupActivity">
+                    <summary>Backup activity ({backups.length})</summary>
+                    {backups.map(transfer)}
+                  </details>
+                )}
               </>
             )}
-            {tab === 'inbox' && messages}
             {tab === 'storage' && (
               <>
                 {ws?.storage.map((d) => (
                   <Disk key={d.path} disk={d} icon={HardDrive} desc={status.host} />
                 ))}
-                <p>Folders on the same drive share free space.</p>
+                {ws?.storage.length > 1 && <p>Folders on the same drive share free space.</p>}
                 <Row
                   icon={Files}
                   name="Find duplicates"
@@ -745,7 +719,7 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                     push('duplicates')
                   }}
                 />
-                <Row icon={Trash2} name="Trash" action={() => push('trash')} />
+                {ws?.manage && <Row icon={Trash2} name="Trash" action={() => push('trash')} />}
               </>
             )}
             {tab === 'duplicates' && (
@@ -760,15 +734,27 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                       const r = await call('duplicates', { path: dest })
                       if (id === seq.current) {
                         show(r.groups)
-                        notify(
-                          r.groups.length + ' matching groups' + (r.partial ? ' · Scan limit reached' : ''),
-                        )
+                        setScanned(true)
+                        if (r.groups.length)
+                          notify(
+                            r.groups.length +
+                              ' matching ' +
+                              (r.groups.length === 1 ? 'group' : 'groups') +
+                              (r.partial ? ' · Scan limit reached' : ''),
+                          )
                       }
                     })
                   }
                 >
                   Scan folder
                 </button>
+                {scanned && !busy && !error && !results.length && (
+                  <div className="wsEmpty">
+                    <Check />
+                    <b>No duplicates found</b>
+                    <p>Every file in this folder has unique contents.</p>
+                  </div>
+                )}
                 {results.map((g) => (
                   <section className="wsCard" key={g[0].path}>
                     <b>{bytes((g.length - 1) * g[0].size)} in extra copies</b>
@@ -797,7 +783,13 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
             )}
             {tab === 'trash' && (
               <>
-                {!busy && !error && !results.length && <p>Trash is empty.</p>}
+                {!busy && !error && !results.length && (
+                  <div className="wsEmpty">
+                    <Trash2 />
+                    <b>Trash is empty</b>
+                    <p>Files you move to trash appear here so you can restore them anytime.</p>
+                  </div>
+                )}
                 {results.map((f) => (
                   <section key={f.id} className="wsCard">
                     <Row name={f.name} desc={dirLabel(f.path, status.places)} />
@@ -840,6 +832,22 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                     }}
                   />
                 )}
+                {tasks &&
+                  all
+                    .filter((d) => d.id !== target && d.ws?.uploads)
+                    .map((d) => (
+                      <Row
+                        key={d.id}
+                        icon={Laptop}
+                        name={'Copy to ' + d.ws.host}
+                        desc="Via this phone"
+                        action={() => {
+                          sendTo(d)
+                          navigate('0')
+                          push('relay')
+                        }}
+                      />
+                    ))}
                 {ws?.manage ? (
                   <>
                     <Row
@@ -916,42 +924,8 @@ export function Workspace({ initial = 'devices', status, folder = '0', item, clo
                     } else manage(tab)
                   }}
                 >
-                  {tab === 'move' ? 'Move here' : tab === 'copy' ? 'Copy here' : 'Send here'}
+                  {tab === 'move' ? 'Move here' : 'Copy here'}
                 </button>
-              </>
-            )}
-            {tab === 'send' && (
-              <>
-                <h3>{selection.name}</h3>
-                <p>
-                  Send a file link to a paired device’s inbox. It works while the file stays here and sharing
-                  is on.
-                </p>
-                {ws?.peers.map((d) => (
-                  <Row
-                    key={d.key}
-                    name={d.name}
-                    icon={d.key === 'desktop' ? Laptop : Smartphone}
-                    action={() => sent(selection, d.key)}
-                  />
-                ))}
-                {!ws?.peers.length && <p>No other devices paired.</p>}
-                {tasks &&
-                  all
-                    .filter((d) => d.id !== target && d.ws?.uploads)
-                    .map((d) => (
-                      <Row
-                        key={d.id}
-                        icon={Laptop}
-                        name={d.ws.host}
-                        desc={'Copy via this phone · ' + d.name}
-                        action={() => {
-                          sendTo(d)
-                          navigate('0')
-                          push('relay')
-                        }}
-                      />
-                    ))}
               </>
             )}
           </>

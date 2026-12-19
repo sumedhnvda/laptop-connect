@@ -91,8 +91,9 @@ exec sleep 60
   const status = await cli('status')
   const key = status.match(/([A-Za-z0-9_-]+)  Test phone/)[1]
   await fs.writeFile(dir + '/media/Guide.txt', 'sent')
-  await cli('send', key, dir + '/media/Guide.txt')
-  assert.equal((await post('workspace', { op: 'status' })).data.inbox[0].file.name, 'Guide.txt')
+  await assert.rejects(cli('send', key, dir + '/media/Guide.txt'))
+  await assert.rejects(cli('inbox'))
+  assert.equal('inbox' in (await post('workspace', { op: 'status' })).data, false)
   await cli('manage', key, 'on')
   assert.equal((await post('workspace', { op: 'trash', path: '0/Guide.txt' })).status, 200)
   const entry = (await cli('trash')).split(' ')[0]

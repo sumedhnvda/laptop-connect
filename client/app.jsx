@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'rea
 import { createRoot } from 'react-dom/client'
 import {
   Laptop,
-  Smartphone,
+  Bell,
   Search,
   Clock3,
   Star,
@@ -41,7 +41,7 @@ import './style.css'
 import './desktop.css'
 import { Phone } from './phone'
 import { QuickTools, Workspace } from './workspace'
-import { Transfers } from './transfers'
+import { UploadFlow } from './transfers'
 const android = navigator.userAgent.includes('LaptopConnectAndroid/')
 const Viewer = lazy(() => import('./viewer'))
 const params = new URLSearchParams(location.hash.slice(1))
@@ -484,10 +484,11 @@ function Browser({ status, changeLaptop, choose }) {
   const device = (
     <button
       className={'device' + (changeLaptop ? ' selectable' : '')}
-      aria-label="Device settings"
+      aria-label={permission !== undefined ? 'Devices' : 'Device settings'}
       onClick={() => {
         help(false)
-        show('device')
+        if (permission !== undefined) launch('devices')
+        else show('device')
       }}
     >
       <span className="monitor">
@@ -496,7 +497,7 @@ function Browser({ status, changeLaptop, choose }) {
       </span>
       <div>
         <b>{host}</b>
-        <small>{offline ? 'Offline' : status.device?.name || 'Connected'}</small>
+        <small>{offline ? 'Offline' : 'Devices'}</small>
       </div>
       <Settings2 size={19} />
     </button>
@@ -556,7 +557,8 @@ function Browser({ status, changeLaptop, choose }) {
                 <RefreshCw size={17} />
               </IconBtn>
               {permission !== undefined && (
-                <Transfers
+                <UploadFlow
+                  showButton={browse && !query}
                   host={host}
                   start={browse ? path : '0'}
                   places={places}
@@ -596,9 +598,7 @@ function Browser({ status, changeLaptop, choose }) {
             )}
           </label>
         </div>
-        {permission !== undefined && home && !query && (
-          <QuickTools status={status} launch={(k) => launch(k)} />
-        )}
+        {permission !== undefined && home && !query && <QuickTools launch={(k) => launch(k)} />}
         {quick.length > 0 && (
           <section className="quick">
             <h2>Quick access</h2>
@@ -747,24 +747,20 @@ function Browser({ status, changeLaptop, choose }) {
           refresh={refresh}
           open={open}
           choose={choose}
+          offline={offline}
+          switchLaptop={changeLaptop}
+          settings={() => {
+            tool(null)
+            show('device')
+          }}
         />
       )}
       {sheet === 'device' && (
-        <Sheet title={host} close={close}>
-          <p className="note">
-            <Laptop size={19} />
-            {offline ? 'Offline' : 'Connected'} · {permission ? 'Uploads enabled' : 'Read-only access'}
-          </p>
-          {permission !== undefined && (
-            <button onClick={() => launch('devices')}>
-              <Laptop />
-              My devices & storage
-            </button>
-          )}
-          {changeLaptop && (
-            <button onClick={changeLaptop}>
-              <Laptop />
-              Switch laptop
+        <Sheet title="Settings" close={close}>
+          {window.LibraryTasks && (
+            <button onClick={() => window.LibraryTasks.notifications()}>
+              <Bell />
+              Transfer notification settings
             </button>
           )}
           <button
@@ -861,7 +857,7 @@ function Browser({ status, changeLaptop, choose }) {
             <button
               onClick={() => {
                 window.LibraryTasks.download(scope, sheet.path, sheet.name, true)
-                launch('jobs')
+                launch('offline')
               }}
             >
               <ArrowDownToLine />
@@ -870,12 +866,6 @@ function Browser({ status, changeLaptop, choose }) {
           )}
           {permission !== undefined && (
             <>
-              {!sheet.dir && (
-                <button onClick={() => launch('send', sheet)}>
-                  <Smartphone />
-                  Send to device
-                </button>
-              )}
               {sheet.path.includes('/') && (
                 <button onClick={() => launch('manage', sheet)}>
                   <Settings2 />

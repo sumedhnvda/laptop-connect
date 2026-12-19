@@ -11,8 +11,6 @@ import {
   X,
   House,
   Smartphone,
-  Inbox,
-  Download,
   Laptop,
   Check,
   Wifi,
@@ -248,7 +246,6 @@ function FolderEditor({ state, close, update }) {
 export function DeskSettings({ state, update, action, busy }) {
   const [editor, edit] = useState(false)
   const [stats, show] = useState(null)
-  const [error, warn] = useState('')
   const scope = JSON.stringify(state.roots)
   useEffect(() => {
     let alive = true
@@ -369,40 +366,6 @@ export function DeskSettings({ state, update, action, busy }) {
           ))}
         </section>
       </div>
-      {!!stats?.inbox.length && (
-        <section className="deskPanel">
-          <h2>
-            Inbox <em>{stats.inbox.length}</em>
-          </h2>
-          {stats.inbox.map((m) => (
-            <div className="deskItem" key={m.id}>
-              <Inbox />
-              <div>
-                {m.file.name}
-                <small>From {m.from}</small>
-              </div>
-              <a className="light" download href={'/api/download?path=' + encodeURIComponent(m.file.path)}>
-                <Download />
-                Save copy
-              </a>
-              <button
-                className="icon"
-                aria-label="Dismiss"
-                onClick={async () => {
-                  try {
-                    show(await api('workspace', { op: 'dismiss', id: m.id }))
-                  } catch (e) {
-                    warn(e.message)
-                  }
-                }}
-              >
-                <X />
-              </button>
-            </div>
-          ))}
-          {error && <p role="alert">{error}</p>}
-        </section>
-      )}
       {editor && <FolderEditor state={state} close={() => edit(false)} update={update} />}
     </>
   )
@@ -457,7 +420,17 @@ export function DesktopTrash() {
       {items && (
         <Popup title="Trash" locked={busy} close={() => show(null)}>
           <p>Items stay on the original drive until you restore or permanently delete them.</p>
-          {!busy && !items.length && !problem && <p>Trash is empty.</p>}
+          {!busy && !items.length && !problem && (
+            <div className="deskItem">
+              <span className="deskSymbol">
+                <Trash2 />
+              </span>
+              <div>
+                <b>Trash is empty</b>
+                <small>Items moved to trash from paired phones appear here.</small>
+              </div>
+            </div>
+          )}
           {items.map((item) => (
             <div className="deskItem" key={item.id}>
               <div>{item.path}</div>

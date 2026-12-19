@@ -7,6 +7,7 @@ import {
   Laptop,
   X,
   ArrowUp,
+  ArrowLeft,
   Check,
   File,
   Plus,
@@ -60,10 +61,11 @@ function upload(item, target, path, progress, signal) {
   })
 }
 
-export function Transfers({ start, places, host, device, changeLaptop, permission, onSaved }) {
+export function UploadFlow({ showButton, start, places, host, device, changeLaptop, permission, onSaved }) {
   const dialog = useRef(),
     picker = useRef(),
     job = useRef()
+  const trail = useRef([])
   const [items, setItems] = useState(nativeItems)
   const [path, setPath] = useState(start)
   const [folders, setFolders] = useState(null)
@@ -74,10 +76,18 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
   const [progress, report] = useState(null),
     [done, finish] = useState([])
   const [visible, show] = useState(false)
+  const [destination, chooseDestination] = useState(false)
+  const [folderOnly, createOnly] = useState(false)
+  const count = items.length + (items.length === 1 ? ' file' : ' files')
   const target = device?.id
   const parts = path.split('/')
   const label = [places[parts[0]]?.name, ...parts.slice(1)].join(' / ')
-  const open = () => {
+  function open(hasFiles = false) {
+    trail.current = []
+    chooseDestination(hasFiles)
+    createOnly(false)
+    rename('')
+    setFolders(null)
     setPath(start)
     show(true)
     finish([])
@@ -89,8 +99,11 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
       const next = nativeItems()
       if (!next.length) return
       setItems(next)
-      if (!visible) open()
+      if (!visible) open(true)
       else if (!job.current) {
+        chooseDestination(true)
+        createOnly(false)
+        create(false)
         warn('')
         finish([])
       }
@@ -109,7 +122,7 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
     return () => el.close()
   }, [visible])
   useEffect(() => {
-    if (!visible || !permission) return
+    if (!visible || !permission || !destination) return
     const ac = new AbortController()
     setFolders(null)
     api('list?' + new URLSearchParams({ path }), null, ac.signal)
@@ -124,12 +137,35 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
         if (!ac.signal.aborted && e.name !== 'AbortError') warn(e.message)
       })
     return () => ac.abort()
-  }, [visible, path, permission])
-  function navigate(dest) {
+  }, [visible, path, permission, destination])
+  function navigate(dest, remember = true) {
+    if (remember && dest !== path) {
+      if (trail.current.at(-1) === dest) trail.current.pop()
+      else trail.current.push(path)
+    }
     warn('')
     create(false)
     rename('')
+    if (dest !== path) setFolders(null)
     setPath(dest)
+  }
+  function editFiles() {
+    chooseDestination(false)
+    create(false)
+    rename('')
+    createOnly(false)
+    warn('')
+  }
+  function back() {
+    if (working) return
+    if (creating && !folderOnly) {
+      create(false)
+      rename('')
+      warn('')
+    } else if (destination && permission && !done.length) {
+      if (trail.current.length && !folderOnly) navigate(trail.current.pop(), false)
+      else editFiles()
+    } else dismiss()
   }
   function dismiss() {
     if (working) return
@@ -152,7 +188,8 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
         target ? { 'X-LC-Target': target } : {},
       )
       navigate(dir.path)
-      onSaved(dir.path, items.length === 0)
+      if (folderOnly) show(false)
+      onSaved(dir.path, folderOnly)
     } catch (e) {
       warn(e.message)
     } finally {
@@ -160,11 +197,12 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
     }
   }
   async function send() {
-    if (working || !items.length) return
+    if (working || !items.length || !destination || !folders || !permission) return
     if (window.LibraryTasks && bridge && target) {
       for (const item of items) {
         if (!bridge.enqueue(item.id, target, path)) {
           setItems(nativeItems())
+          if (!nativeItems().length) chooseDestination(false)
           warn('Could not queue this file. Select it again.')
           return
         }
@@ -202,10 +240,18 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
   }
   return (
     <>
-      <button className="primary uploadOpen" onClick={open}>
-        <Upload size={17} />
-        Upload
-      </button>
+      {showButton && (
+        <button
+          className="primary uploadOpen"
+          onClick={() => {
+            open()
+            if (permission && bridge) bridge.choose()
+          }}
+        >
+          <Upload size={17} />
+          Upload
+        </button>
+      )}
       {visible && (
         <dialog
           aria-label="Upload to laptop"
@@ -213,14 +259,31 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
           ref={dialog}
           onCancel={(e) => {
             e.preventDefault()
-            dismiss()
+            back()
           }}
           onClick={(e) => {
-            if (e.target === dialog.current) dismiss()
+            if (e.target === dialog.current && !items.length) dismiss()
           }}
         >
           <header>
-            <h2>{done.length ? 'Upload complete' : 'Upload to laptop'}</h2>
+            {destination && !working && permission && !done.length && (
+              <IconBtn label="Back" onClick={back}>
+                <ArrowLeft size={20} />
+              </IconBtn>
+            )}
+            <h2>
+              {done.length
+                ? 'Upload complete'
+                : progress
+                  ? 'Uploading'
+                  : !permission
+                    ? 'Uploads are off'
+                    : destination
+                      ? 'Choose a folder'
+                      : items.length
+                        ? 'Selected files'
+                        : 'Upload files'}
+            </h2>
             {!working && (
               <IconBtn label="Close" onClick={dismiss}>
                 <X size={20} />
@@ -228,18 +291,6 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
             )}
           </header>
           <div className="transferBody">
-            <button
-              className="destination"
-              disabled={!changeLaptop || working || !!done.length}
-              onClick={changeLaptop}
-            >
-              <Laptop size={22} />
-              <div>
-                <b>{host}</b>
-                <small>{device?.name || 'This computer'}</small>
-              </div>
-              {changeLaptop && !done.length && <span>Switch</span>}
-            </button>
             {done.length ? (
               <div className="sentFiles" role="status">
                 <Check size={36} />
@@ -255,7 +306,7 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
                   Open folder
                 </button>
               </div>
-            ) : !permission ? (
+            ) : !permission && !progress ? (
               <p>
                 On the laptop, turn on <b>Allow uploads and new folders</b> for this phone under Paired
                 devices. This screen will update automatically.
@@ -279,113 +330,169 @@ export function Transfers({ start, places, host, device, changeLaptop, permissio
               </div>
             ) : (
               <>
-                <input
-                  hidden
-                  ref={picker}
-                  aria-label="Select files"
-                  type="file"
-                  multiple
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files)
-                    setItems((current) => current.concat(files))
-                    e.target.value = ''
-                    warn('')
-                  }}
-                />
-                <button
-                  className={items.length ? 'addMore' : 'pickFiles'}
-                  disabled={working}
-                  onClick={() => (bridge ? bridge.choose() : picker.current.click())}
-                >
-                  {items.length ? <Plus size={17} /> : <CloudUpload size={24} />}
-                  {items.length ? 'Add more files' : 'Choose files'}
-                </button>
-                {!!items.length && (
-                  <div className="picked">
-                    {items.map((item, i) => (
-                      <div key={item.id || i}>
-                        <File size={16} />
-                        <b>{item.name}</b>
-                        <small>{item.size >= 0 ? bytes(item.size) : ''}</small>
-                        <IconBtn
-                          label={'Remove ' + item.name}
-                          onClick={() => {
-                            if (item.id) bridge.remove(item.id)
-                            setItems(items.filter((_, j) => j !== i))
-                          }}
-                        >
-                          <X size={15} />
-                        </IconBtn>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="folderTitle">
-                  <b>Save to</b>
-                  <button
-                    disabled={working}
-                    onClick={() => {
-                      create(!creating)
-                      warn('')
-                    }}
-                  >
-                    <FolderPlus size={17} />
-                    New folder
-                  </button>
-                </div>
-                <div className="folderPath">
-                  {path !== '0' && (
-                    <IconBtn
-                      label="Parent folder"
-                      onClick={() => navigate(parts.length > 1 ? parts.slice(0, -1).join('/') : '0')}
-                    >
-                      <ArrowUp size={18} />
-                    </IconBtn>
-                  )}
-                  <b>{label}</b>
-                </div>
-                {creating ? (
-                  <form onSubmit={mkdir}>
+                {!destination ? (
+                  <>
                     <input
-                      autoFocus
-                      aria-label="Folder name"
-                      placeholder="Folder name"
-                      disabled={working}
-                      value={name}
-                      onChange={(e) => rename(e.target.value)}
+                      hidden
+                      ref={picker}
+                      aria-label="Select files"
+                      type="file"
+                      multiple
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files)
+                        if (!files.length) return
+                        setItems((current) => current.concat(files))
+                        chooseDestination(true)
+                        e.target.value = ''
+                        warn('')
+                      }}
                     />
-                    <button className="primary" disabled={working || !name.trim()}>
-                      Create
+                    <button
+                      className={items.length ? 'addMore' : 'pickFiles'}
+                      disabled={working}
+                      onClick={() => (bridge ? bridge.choose() : picker.current.click())}
+                    >
+                      {items.length ? <Plus size={17} /> : <CloudUpload size={24} />}
+                      {items.length ? 'Add more files' : 'Choose files'}
                     </button>
-                  </form>
-                ) : (
-                  <div className="destFolders" key={path}>
-                    {folders?.map((f) => (
-                      <button key={f.path} onClick={() => navigate(f.path)}>
-                        <Folder size={19} />
-                        <span>{f.name}</span>
-                        <ChevronRight size={17} />
+                    {!items.length && (
+                      <p className="wsSubEmpty">
+                        No files selected yet. Pick files first, then choose a folder on {host}.
+                      </p>
+                    )}
+                    {!!items.length && (
+                      <div className="picked">
+                        {items.map((item, i) => (
+                          <div key={item.id || i}>
+                            <File size={16} />
+                            <b>{item.name}</b>
+                            <small>{item.size >= 0 ? bytes(item.size) : ''}</small>
+                            <IconBtn
+                              label={'Remove ' + item.name}
+                              onClick={() => {
+                                if (item.id) bridge.remove(item.id)
+                                setItems(items.filter((_, j) => j !== i))
+                              }}
+                            >
+                              <X size={15} />
+                            </IconBtn>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {items.length ? (
+                      <button className="primary sendFiles" onClick={() => chooseDestination(true)}>
+                        Choose destination <ChevronRight size={18} />
                       </button>
-                    ))}
-                    {!folders?.length && <small>{folders ? 'No subfolders' : 'Loading folders…'}</small>}
-                  </div>
+                    ) : (
+                      <button
+                        className="addMore"
+                        onClick={() => {
+                          createOnly(true)
+                          chooseDestination(true)
+                          create(true)
+                        }}
+                      >
+                        <FolderPlus size={18} />
+                        New folder
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {!folderOnly && (
+                      <button className="uploadSummary" onClick={editFiles} disabled={working || creating}>
+                        <File size={18} />
+                        <b>{items.length === 1 ? items[0].name : count + ' selected'}</b>
+                        <span>Edit</span>
+                      </button>
+                    )}
+                    <div className="folderTitle">
+                      <button
+                        className="uploadHost"
+                        disabled={!changeLaptop || working}
+                        onClick={changeLaptop}
+                      >
+                        <Laptop size={18} />
+                        <b>{host}</b>
+                        {changeLaptop && <span>Switch</span>}
+                      </button>
+                      <button
+                        disabled={working}
+                        onClick={() => {
+                          if (creating && folderOnly) return back()
+                          create(!creating)
+                          warn('')
+                          rename('')
+                        }}
+                      >
+                        {creating ? (
+                          'Cancel'
+                        ) : (
+                          <>
+                            <FolderPlus size={17} />
+                            New folder
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="folderPath">
+                      {!creating && path !== '0' && (
+                        <IconBtn
+                          label="Parent folder"
+                          disabled={working}
+                          onClick={() => navigate(parts.length > 1 ? parts.slice(0, -1).join('/') : '0')}
+                        >
+                          <ArrowUp size={18} />
+                        </IconBtn>
+                      )}
+                      <b>{label}</b>
+                    </div>
+                    {creating ? (
+                      <form onSubmit={mkdir}>
+                        <input
+                          autoFocus
+                          aria-label="Folder name"
+                          placeholder="Folder name"
+                          disabled={working}
+                          value={name}
+                          onChange={(e) => rename(e.target.value)}
+                        />
+                        <button className="primary" disabled={working || !name.trim()}>
+                          Create
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="destFolders" key={path}>
+                        {folders?.map((f) => (
+                          <button key={f.path} onClick={() => navigate(f.path)}>
+                            <Folder size={19} />
+                            <span>{f.name}</span>
+                            <ChevronRight size={17} />
+                          </button>
+                        ))}
+                        {!folders?.length && (
+                          <small>
+                            {folders
+                              ? 'No subfolders here — you can upload directly into this folder.'
+                              : 'Loading folders…'}
+                          </small>
+                        )}
+                      </div>
+                    )}
+                    {!creating && !folderOnly && (
+                      <button
+                        className="primary sendFiles"
+                        disabled={!items.length || !folders || working}
+                        onClick={send}
+                      >
+                        <Upload size={17} />
+                        Upload {count} here
+                      </button>
+                    )}
+                  </>
                 )}
                 {error && <p role="alert">{error}</p>}
-                {!creating && (
-                  <button
-                    className="primary sendFiles"
-                    disabled={!items.length || !folders || working}
-                    onClick={send}
-                  >
-                    <Upload size={17} />
-                    {items.length
-                      ? 'Upload ' + items.length + (items.length === 1 ? ' file' : ' files')
-                      : 'Upload here'}
-                  </button>
-                )}
-                {!creating && (
-                  <small className="copyHint">A duplicate gets a new name. Both copies are kept.</small>
-                )}
               </>
             )}
           </div>

@@ -20,7 +20,12 @@ final class TransferBridge {
     }
     @JavascriptInterface public String status(){return Tasks.snapshot(a);}
     @JavascriptInterface public void notifications(){
-        if(Build.VERSION.SDK_INT>=33)a.runOnUiThread(()->a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},12));
+        a.runOnUiThread(()->{
+            try{
+                a.startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,a.getPackageName()));
+            }catch(ActivityNotFoundException e){Toast.makeText(a,"Open Foldway notifications in Android settings.",Toast.LENGTH_SHORT).show();}
+        });
     }
     @JavascriptInterface public String command(String id,String op){
         try{
@@ -39,7 +44,7 @@ final class TransferBridge {
         try {
             Tasks.add(c,Tasks.task(offline||Build.VERSION.SDK_INT<29?"Offline":"Download",target,path,Incoming.sanitizeName(name)));
             TransferService.kick(c);
-            Toast.makeText(c,"Queued in Transfers",Toast.LENGTH_SHORT).show();
+            Toast.makeText(c,offline||Build.VERSION.SDK_INT<29?"Saving to Offline files":"Download queued",Toast.LENGTH_SHORT).show();
         }catch(Exception e){Toast.makeText(c,"Could not start download",Toast.LENGTH_SHORT).show();}
     }
     @JavascriptInterface public void download(String target,String path,String name,boolean offline){

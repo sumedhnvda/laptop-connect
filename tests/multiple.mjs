@@ -21,7 +21,7 @@ const browser = await chromium.launch({ channel: 'chrome' })
 const click = (page, name) => page.getByRole('button', { name, exact: true }).click()
 const wait = (page, label) => page.getByText(label, { exact: true }).first().waitFor()
 const switcher = async (p) => {
-  await click(p, 'Device settings')
+  await click(p, 'Devices')
   await click(p, 'Switch laptop')
   await wait(p, 'Choose your laptop')
 }
@@ -128,15 +128,11 @@ exec sleep 180
       },
       { data, target },
     )
-  const peers = (await workspace(phones[0], { op: 'status' })).value.peers
-  const to = peers.find((x) => x.key !== 'desktop').key
-  assert.equal((await workspace(phones[0], { op: 'send', to, text: 'not a file' })).status, 400)
-  assert.equal((await workspace(phones[0], { op: 'send', to, path: '0/Computer0.txt' })).status, 200)
-  const second = (await workspace(phones[1], { op: 'status' })).value
-  assert.equal(second.inbox.length, 1)
-  assert.equal(second.inbox[0].file.name, 'Computer0.txt')
-  assert.equal((await workspace(phones[1], { op: 'status' }, 'laptop2')).value.inbox.length, 0)
-  assert.equal((await workspace(phones[1], { op: 'dismiss', id: second.inbox[0].id })).value.inbox.length, 0)
+  const state = (await workspace(phones[0], { op: 'status' })).value
+  assert.equal('inbox' in state, false)
+  assert.equal('peers' in state, false)
+  assert.equal((await workspace(phones[0], { op: 'send', to: 'desktop', path: '0/Computer0.txt' })).status, 400)
+  assert.equal((await workspace(phones[1], { op: 'dismiss', id: 'old' })).status, 400)
   assert.equal(
     (await workspace(phones[0], { op: 'rename', path: '0/Computer0.txt', name: 'Unapproved.txt' })).status,
     403,
