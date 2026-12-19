@@ -1,10 +1,30 @@
 # Foldway
 
-Browse your Linux computer from Android or a phone browser over Wi-Fi or mobile data. Your Linux machine serves the files directly over Tailscale—no cloud storage bucket or Foldway backend. Approved phones can also upload files, create folders, and (with a separate grant) rename, move, or trash items. Phones have no shell access and cannot permanently empty trash.
+**Browse, preview, stream, transfer, and back up files between your Linux computer and Android phone (or phone browser) over your personal Tailscale network.**
 
-Works on **Ubuntu, Debian, Fedora, Arch, Mint, Pop!_OS, openSUSE, and other Linux desktops**, plus headless Linux servers and VMs.
+[Website & Downloads](https://foldway.sumedhnavuda.com/) · [Releases](https://github.com/sumedhnvda/laptop-connect/releases) · [Architecture](ARCHITECTURE.md) · [Linux Server CLI](CLI.md) · [Formal Invariants](INVARIANTS.md)
 
-[How the service runs on each owner’s laptop](ARCHITECTURE.md)
+Your Linux machine serves files directly over Tailscale—no cloud storage bucket, user database, or Foldway server in the middle. Works on **Ubuntu, Debian, Fedora, Arch, Mint, Pop!_OS, openSUSE, and other Linux desktops**, plus headless Linux servers and VMs.
+
+### Quick install
+
+1. **Android:** Install `Foldway-1.7.5.apk` from [Releases](https://github.com/sumedhnvda/laptop-connect/releases) or [foldway.sumedhnavuda.com](https://foldway.sumedhnavuda.com/#download).
+2. **Linux desktop:** Requires Node.js 22.14+, npm, Python 3, and curl.
+   ```sh
+   git clone https://github.com/sumedhnvda/laptop-connect.git
+   cd laptop-connect
+   ./install.sh
+   ```
+   Then launch **Foldway** from your Applications menu (or run `~/.local/bin/foldway`).
+3. **Headless Linux server / VM:** See [CLI.md](CLI.md) or grab `Foldway-CLI-1.7.5-linux-x86_64.tar.gz` from Releases.
+
+### Security at a glance
+
+- **Private mesh only:** Same personal Tailscale account required on both devices; no public file listener.
+- **Explicit 6-digit approval:** Every phone must be approved on the laptop before accessing files.
+- **Read-only by default:** Uploads and file management (rename, move, trash, restore) are separate per-phone toggles.
+- **No shell access & local-only purge:** Phones cannot run commands or permanently empty Trash.
+- **Protected paths excluded:** Key stores, `.ssh`, `.env`, private app directories, symlinks, and special files are always blocked ([INVARIANTS.md](INVARIANTS.md)).
 
 ## Linux servers and VMs
 

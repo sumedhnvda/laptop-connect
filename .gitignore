@@ -2,9 +2,13 @@ node_modules/
 dist/
 bin/
 .artifacts/
+__pycache__/
+landing/
+launch/
 *.log
 connector/phone/web/
 
 *.apk
+*.tar.gz
 *.idsig
 *.jks
