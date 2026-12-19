@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises'
-import { constants, lstatSync, readdirSync, realpathSync } from 'node:fs'
+import { constants, lstatSync, readdirSync, realpathSync, watch } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { mediaResponse } from './media.mjs'
@@ -15,11 +15,12 @@ const privateNames = new Set(
     ' ',
   ),
 )
-const blockedPattern =
-  /^(\.env($|\.)|\.claude\.json|id_(rsa|ed25519|ecdsa|dsa)($|\.)|credentials\.json$|secrets?\.json$)|\.(pem|key|p12|pfx|kdbx|jks|keystore|ovpn)$/
+const blockedExts = new Set(['pem', 'key', 'p12', 'pfx', 'kdbx', 'jks', 'keystore', 'ovpn'])
+const blockedIdPattern = /^id_(rsa|ed25519|ecdsa|dsa)($|\.)/
 const skipDirs = new Set(['node_modules', '__pycache__', '.venv', '.next', 'venv', 'target'])
 const priorityMediaDir = /^(pictures|videos|downloads|recordings|dcim)$/i
 const MAX_DIR_CACHE = 4096
+const MAX_DIR_WATCHES = 512
 
 function truncateUtf8(str, maxBytes) {
   if (maxBytes <= 0) return ''
@@ -50,17 +51,34 @@ export function dedupeName(name, n) {
 }
 
 export function blocked(component) {
-  if (typeof component !== 'string' || !component) return true
-  const name = component.toLowerCase()
-  return (
-    name.startsWith('.lc-part-') ||
-    name === '.lc-trash' ||
-    name === '.' ||
-    name === '..' ||
-    name.includes('\0') ||
-    privateNames.has(name) ||
-    blockedPattern.test(name)
-  )
+  if (typeof component !== 'string' || !component || component.includes('\0')) return true
+  const c0 = component.charCodeAt(0)
+  // Fast-path: check blocked extension first for non-dot files (skips regex & lowercase alloc on 99%+ of files).
+  const dot = component.lastIndexOf('.')
+  if (dot >= 0 && dot < component.length - 1) {
+    const ext = component.slice(dot + 1).toLowerCase()
+    if (blockedExts.has(ext)) return true
+  }
+  if (c0 === 46) {
+    const name = component.toLowerCase()
+    return (
+      name === '.' ||
+      name === '..' ||
+      name === '.lc-trash' ||
+      name === '.env' ||
+      name.startsWith('.claude.json') ||
+      name.startsWith('.env.') ||
+      name.startsWith('.lc-part-') ||
+      privateNames.has(name)
+    )
+  }
+  if (c0 === 105 || c0 === 73) {
+    if (blockedIdPattern.test(component.toLowerCase())) return true
+  } else if (c0 === 99 || c0 === 67 || c0 === 115 || c0 === 83) {
+    const name = component.toLowerCase()
+    if (name === 'credentials.json' || name === 'secret.json' || name === 'secrets.json') return true
+  }
+  return false
 }
 
 const media = Object.assign(Object.create(null), {
@@ -161,20 +179,48 @@ export async function library(paths) {
     dir: true,
   }))
 
-  // Bounded LRU cache of directory structures, validated synchronously via directory mtime/ctime.
-  // File stats are fetched lazily ONLY for entries actually returned (zero lstat on non-matches).
+  // Bounded LRU cache of directory structures, validated via directory (mtime, ctime, ino, nlink)
+  // AND kernel inotify watches (catching even same-tick external renames).
+  // File stats and full path strings are computed lazily ONLY for entries actually returned.
   const dirCache = new Map()
+  const watchers = new Map()
+  function unwatchDir(dir) {
+    const w = watchers.get(dir)
+    if (w) {
+      watchers.delete(dir)
+      try {
+        w.close()
+      } catch {}
+    }
+  }
+  function watchDir(dir) {
+    if (watchers.has(dir) || watchers.size >= MAX_DIR_WATCHES) return
+    try {
+      const w = watch(dir, { persistent: false }, () => {
+        dirCache.delete(dir)
+      })
+      w.on('error', () => {
+        dirCache.delete(dir)
+        unwatchDir(dir)
+      })
+      watchers.set(dir, w)
+    } catch {
+      // Fallback gracefully when inotify watch limit is reached or unsupported.
+    }
+  }
   function setDirCache(dir, entry) {
     if (dirCache.has(dir)) dirCache.delete(dir)
     dirCache.set(dir, entry)
     if (dirCache.size > MAX_DIR_CACHE) {
-      dirCache.delete(dirCache.keys().next().value)
+      const oldest = dirCache.keys().next().value
+      dirCache.delete(oldest)
+      unwatchDir(oldest)
     }
   }
 
-  function statEntry(e) {
+  function statEntry(dir, e) {
     try {
-      const st = lstatSync(e.filename)
+      const st = lstatSync(dir + '/' + e.name)
       if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) {
         e.valid = false
       } else {
@@ -195,6 +241,16 @@ export async function library(paths) {
     else dirCache.clear()
   }
 
+  function close() {
+    for (const w of watchers.values()) {
+      try {
+        w.close()
+      } catch {}
+    }
+    watchers.clear()
+    dirCache.clear()
+  }
+
   function readDirCached(dir) {
     const dirStat = lstatSync(dir)
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
@@ -210,12 +266,16 @@ export async function library(paths) {
       cached.ino === dirStat.ino &&
       cached.nlink === dirStat.nlink
     ) {
-      // Promote LRU
-      dirCache.delete(dir)
-      dirCache.set(dir, cached)
+      // Promote LRU only when cache is past half capacity to avoid unnecessary Map churn on hot scans.
+      if (dirCache.size > MAX_DIR_CACHE >> 1) {
+        dirCache.delete(dir)
+        dirCache.set(dir, cached)
+      }
       return cached
     }
 
+    // Attach watch BEFORE readdirSync so no kernel event between scan and watch attach is missed.
+    watchDir(dir)
     const dirents = readdirSync(dir, { withFileTypes: true })
     const entries = []
     const subdirs = []
@@ -226,16 +286,14 @@ export async function library(paths) {
       const n = d.name
       if (blocked(n)) continue
       const isDir = d.isDirectory()
-      const isFile = d.isFile()
+      const isFile = !isDir && d.isFile()
       if (!isDir && !isFile) continue
       const lower = n.toLowerCase()
-      const filename = dir + '/' + n
       const hidden = n.charCodeAt(0) === 46 // '.'
       const mediaKind = isFile ? getMediaKind(n) : ''
       const entry = {
         name: n,
         lower,
-        filename,
         hidden,
         isDir,
         isFile,
@@ -316,13 +374,15 @@ export async function library(paths) {
     if (!recursive) {
       const snap = readDirCached(target)
       const results = []
+      const prefix = target + '/'
+      const keyPrefix = key + '/'
       let skipped = 0
       for (let i = 0; i < snap.entries.length; i++) {
         if (signal?.aborted) return { results, partial: true, skipped }
         const e = snap.entries[i]
         if (!hidden && e.hidden) continue
         try {
-          const st = lstatSync(e.filename)
+          const st = lstatSync(prefix + e.name)
           if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) continue
           e.valid = true
           e.isDir = st.isDirectory()
@@ -331,7 +391,7 @@ export async function library(paths) {
           e.time = Math.floor(st.mtimeMs)
           results.push({
             name: e.name,
-            path: key + '/' + e.name,
+            path: keyPrefix + e.name,
             dir: e.isDir,
             size: e.size,
             time: e.time,
@@ -343,17 +403,19 @@ export async function library(paths) {
       return { results, partial: false, skipped }
     }
 
-    const queue = mediaOnly ? roots.map((r, i) => [r, String(i)]) : [[target, key]]
+    const qDirs = mediaOnly ? roots.slice() : [target]
+    const qParents = mediaOnly ? roots.map((_, i) => String(i)) : [key]
     let qHead = 0
     const results = []
     const now = Date.now()
     const until = now + 6000
+    let lastYield = now
     let count = 0,
       skipped = 0,
       partial = false,
       dirsVisited = 0
 
-    while (qHead < queue.length) {
+    while (qHead < qDirs.length) {
       if (signal?.aborted) {
         partial = true
         break
@@ -362,10 +424,12 @@ export async function library(paths) {
         partial = true
         break
       }
-      const [dir, parent] = queue[qHead++]
-      // Periodically yield to event loop during massive scans so streaming/API stays responsive.
-      if ((++dirsVisited & 63) === 0) {
+      const dir = qDirs[qHead]
+      const parent = qParents[qHead++]
+      // Yield to the event loop when a scan spans >4ms so concurrent streaming/API stays responsive without stalling sub-ms cached searches.
+      if ((++dirsVisited & 63) === 0 && Date.now() - lastYield >= 4) {
         await new Promise((r) => setImmediate(r))
+        lastYield = Date.now()
         if (signal?.aborted) {
           partial = true
           break
@@ -385,19 +449,30 @@ export async function library(paths) {
       // Enqueue subdirectories (root media scan visits Pictures/Videos/Downloads/Recordings/DCIM first).
       const subdirs = snap.subdirs
       if (subdirs.length) {
+        const dirPrefix = dir + '/'
+        const parentPrefix = parent + '/'
         if (mediaOnly && !parent.includes('/')) {
           for (let i = 0; i < subdirs.length; i++) {
             const d = subdirs[i]
-            if (d.priorityMedia && (hidden || !d.hidden)) queue.push([d.filename, parent + '/' + d.name])
+            if (d.priorityMedia && (hidden || !d.hidden)) {
+              qDirs.push(dirPrefix + d.name)
+              qParents.push(parentPrefix + d.name)
+            }
           }
           for (let i = 0; i < subdirs.length; i++) {
             const d = subdirs[i]
-            if (!d.priorityMedia && (hidden || !d.hidden)) queue.push([d.filename, parent + '/' + d.name])
+            if (!d.priorityMedia && (hidden || !d.hidden)) {
+              qDirs.push(dirPrefix + d.name)
+              qParents.push(parentPrefix + d.name)
+            }
           }
         } else {
           for (let i = 0; i < subdirs.length; i++) {
             const d = subdirs[i]
-            if (hidden || !d.hidden) queue.push([d.filename, parent + '/' + d.name])
+            if (hidden || !d.hidden) {
+              qDirs.push(dirPrefix + d.name)
+              qParents.push(parentPrefix + d.name)
+            }
           }
         }
       }
@@ -405,19 +480,20 @@ export async function library(paths) {
       // Skip scanning entries entirely when SIMD blob check proves zero substring matches.
       if (query && !snap.lowerBlob.includes(query)) {
         if (count > 60000 || Date.now() > until) {
-          if (qHead < queue.length) partial = true
+          if (qHead < qDirs.length) partial = true
           break
         }
         continue
       }
 
       const candidates = mediaOnly ? snap.mediaEntries : snap.entries
+      const parentPrefix = parent + '/'
       for (let i = 0; i < candidates.length; i++) {
         const e = candidates[i]
         if (!hidden && e.hidden) continue
         if (query && !e.lower.includes(query)) continue
         if (mediaOnly && filter !== 'media' && e.mediaKind !== filter) continue
-        if (!statEntry(e)) {
+        if (!statEntry(dir, e)) {
           skipped++
           continue
         }
@@ -427,14 +503,14 @@ export async function library(paths) {
         }
         results.push({
           name: e.name,
-          path: parent + '/' + e.name,
+          path: parentPrefix + e.name,
           dir: e.isDir,
           size: e.size,
           time: e.time,
         })
       }
       if (count > 60000 || Date.now() > until) {
-        if (qHead < queue.length) partial = true
+        if (qHead < qDirs.length) partial = true
         break
       }
     }
@@ -481,7 +557,24 @@ export async function library(paths) {
       }
       let size = 0
       let publishSource = null
-      if (source && typeof source === 'object' && typeof source.stagedFile === 'string') {
+      if (source && typeof source === 'object' && typeof source.copyFromFd === 'number') {
+        size = source.size
+        const disk = await fs.statfs(base)
+        if (disk.bavail * disk.bsize < 128 * 1024 * 1024 + size)
+          fail(507, 'Free some space on the laptop and retry.')
+        const temp = base + '/.lc-part-' + randomUUID()
+        tmp = temp
+        // Use kernel FICLONE CoW reflink (O(1) on Btrfs/XFS) or copy_file_range from the verified open fd.
+        await fs.copyFile('/proc/self/fd/' + source.copyFromFd, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+        await fs.chmod(temp, 0o600)
+        const h = await fs.open(temp, 'r+')
+        try {
+          await h.datasync()
+        } finally {
+          await h.close()
+        }
+        publishSource = temp
+      } else if (source && typeof source === 'object' && typeof source.stagedFile === 'string') {
         const st = await fs.lstat(source.stagedFile)
         if (!st.isFile()) fail(400, 'Invalid staged file.')
         size = st.size
@@ -585,7 +678,7 @@ export async function library(paths) {
       dirCache.delete(target)
     }
   }
-  return { places, roots, info, list, open, add, resolveSync, invalidate }
+  return { places, roots, info, list, open, add, resolveSync, invalidate, close }
 }
 
 export async function sendFile(lib, key, action, req, res) {
@@ -605,6 +698,11 @@ export async function sendFile(lib, key, action, req, res) {
     if (req.headers['if-match'] && req.headers['if-match'] !== version)
       fail(412, 'The file changed. Download it again.')
     res.setHeader('ETag', version)
+    if (action === 'file' && !req.headers.range && req.headers['if-none-match'] === version) {
+      res.setHeader('Cache-Control', 'private, no-cache')
+      res.writeHead(304)
+      return res.end()
+    }
     const parsed = parseRange(req.headers.range, stat.size)
     res.setHeader('Accept-Ranges', 'bytes')
     if (!parsed.ok) {

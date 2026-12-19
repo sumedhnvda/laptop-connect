@@ -61,6 +61,7 @@ type client struct {
 	proxy                 *httputil.ReverseProxy
 	lastWake              atomic.Int64
 	lastRefresh           atomic.Int64
+	refreshing            atomic.Bool
 }
 
 func (c *client) wake(force bool) {
@@ -322,7 +323,11 @@ func (c *client) begin(restart bool) {
 		c.joinCancel = nil
 		c.phase = "ready"
 		c.login = ""
-		c.account = status.User[status.Self.UserID].LoginName
+		account := "Signed in"
+		if u, ok := status.User[status.Self.UserID]; ok && u.LoginName != "" {
+			account = u.LoginName
+		}
+		c.account = account
 		c.targets = available(status)
 		c.transport = &http.Transport{
 			DialContext:           node.Dial,
@@ -352,22 +357,34 @@ func (c *client) refresh(ctx context.Context, force bool) {
 	if !force && hasTargets && now-prev < 1500 {
 		return
 	}
-	c.lastRefresh.Store(now)
-	local, err := node.LocalClient()
-	if err != nil {
+	run := func(reqCtx context.Context) {
+		defer c.refreshing.Store(false)
+		c.lastRefresh.Store(time.Now().UnixMilli())
+		local, err := node.LocalClient()
+		if err != nil {
+			return
+		}
+		sctx, cancel := context.WithTimeout(reqCtx, 4*time.Second)
+		defer cancel()
+		s, err := local.Status(sctx)
+		if err != nil {
+			return
+		}
+		c.Lock()
+		if c.node == node {
+			c.targets = available(s)
+		}
+		c.Unlock()
+	}
+	if !c.refreshing.CompareAndSwap(false, true) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	s, err := local.Status(ctx)
-	if err != nil {
+	if !force && hasTargets {
+		// Return cached targets immediately while refreshing in the background.
+		go run(context.Background())
 		return
 	}
-	c.Lock()
-	if c.node == node {
-		c.targets = available(s)
-	}
-	c.Unlock()
+	run(ctx)
 }
 func reply(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -515,9 +532,19 @@ func (c *client) api(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithValue(r.Context(), targetKey{}, target)
 	c.getProxy(transport).ServeHTTP(w, r.WithContext(ctx))
 }
+func computeBundleETag(assets fs.FS) string {
+	h := sha256.New()
+	for _, name := range []string{"index.html", "app.js", "app.css"} {
+		if b, err := fs.ReadFile(assets, name); err == nil {
+			h.Write(b)
+		}
+	}
+	return `"` + hex.EncodeToString(h.Sum(nil)[:8]) + `"`
+}
 func (c *client) handler(host, proof string, assets fs.FS) http.Handler {
 	static := http.FileServer(http.FS(assets))
 	proofBytes := []byte(proof)
+	bundleETag := computeBundleETag(assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -544,8 +571,15 @@ func (c *client) handler(host, proof string, assets fs.FS) http.Handler {
 		}
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; script-src 'self' 'wasm-unsafe-eval'")
 		ext := filepath.Ext(r.URL.Path)
+		w.Header().Set("ETag", bundleETag)
 		if hashedAsset.MatchString(r.URL.Path) || ext == ".woff2" || ext == ".wasm" || ext == ".bcmap" {
 			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "private, no-cache")
+		}
+		if r.Header.Get("If-None-Match") == bundleETag {
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
 		switch ext {
 		case ".js", ".mjs":

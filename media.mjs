@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import sharp from 'sharp'
 
@@ -157,7 +158,7 @@ function run(binary, args, handle, signal, limit) {
 // Reserve capacity for playback while the user scrolls through a gallery.
 const posters = createPool(Math.min(4, Math.max(2, availableParallelism())), 160)
 const playback = createPool(2, 160)
-const cache = createByteLru(48 * 1024 ** 2, 1500)
+const cache = createByteLru(64 * 1024 ** 2, 2000)
 export function createSingleflight() {
   const inflight = new Map()
   // Coalesce concurrent requests for the same derived asset; cancel underlying work only if all callers disconnect.
@@ -242,7 +243,19 @@ export async function mediaResponse(action, info, type, req, res) {
   const frame = action === 'frame' ? url.searchParams.get('at') : null
   if (action === 'frame' && (!video || !/^(0|[1-9]\d{0,5})$/.test(frame) || Number(frame) >= 864000))
     throw Error()
-  const key = action + ':' + id + (action === 'segment' ? ':' + rawPart : frame !== null ? ':' + frame : '')
+  const reqPath = action === 'playlist' ? url.searchParams.get('path') || '' : ''
+  const pathHash = action === 'playlist' ? createHash('sha256').update(reqPath).digest('hex').slice(0, 16) : ''
+  const key =
+    action +
+    ':' +
+    id +
+    (action === 'segment'
+      ? ':' + rawPart
+      : action === 'playlist'
+        ? ':' + pathHash
+        : frame !== null
+          ? ':' + frame
+          : '')
   const etag = '"' + key + '"'
 
   function send(data, mime) {
@@ -305,7 +318,7 @@ export async function mediaResponse(action, info, type, req, res) {
           return sharp('/proc/self/fd/' + handle.fd, { limitInputPixels: 96000000 })
             .rotate()
             .resize(screen ? 1800 : 360, screen ? 1800 : 280, { fit: 'inside', withoutEnlargement: true })
-            .webp({ quality: screen ? 88 : 76, effort: 2 })
+            .webp({ quality: screen ? 88 : 76, effort: screen ? 2 : 1 })
             .toBuffer()
         }),
       )
@@ -316,11 +329,16 @@ export async function mediaResponse(action, info, type, req, res) {
   }
 
   if (!video) throw Error()
-  const seconds = await duration(handle, res, 'length:' + id)
   if (action === 'playlist') {
-    const reqPath = url.searchParams.get('path') || ''
-    const pKey = 'playlist:' + id + ':' + reqPath
-    let buf = cache.get(pKey)
+    if (req.headers['if-none-match'] === etag) {
+      res.setHeader('ETag', etag)
+      res.setHeader('Cache-Control', 'private, no-cache')
+      res.writeHead(304)
+      res.end()
+      return
+    }
+    const seconds = await duration(handle, res, 'length:' + id)
+    let buf = cache.get(key)
     if (!buf) {
       const lines = [
         '#EXTM3U',
@@ -342,10 +360,11 @@ export async function mediaResponse(action, info, type, req, res) {
       }
       lines.push('#EXT-X-ENDLIST', '')
       buf = Buffer.from(lines.join('\n'))
-      cache.set(pKey, buf)
+      cache.set(key, buf)
     }
     return send(buf, 'application/vnd.apple.mpegurl')
   }
+  const seconds = await duration(handle, res, 'length:' + id)
 
   const segment = parseSegmentPart(rawPart, seconds, chunkSeconds)
   if (segment < 0) throw Error()

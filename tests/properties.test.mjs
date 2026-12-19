@@ -1600,3 +1600,303 @@ test('P14: checkFolders/volumes invariants, media ETag mtimeMs + fast 304, and n
     if (cmp(a, b) < 0 && cmp(b, c) < 0) assert.equal(cmp(a, c), -1)
   }
 })
+
+// ============================================================================
+// P15: Fast blocked() Oracle Equivalence (10,000 cases), inotify Same-Tick
+//      External Rename Zero-Staleness & Kernel FICLONE Copy Invariants
+// ============================================================================
+test('P15: fast blocked() matches regex oracle across 10k strings, inotify catches same-tick renames, and FICLONE copy preserves bytes', async (t) => {
+  const r = rng(1515)
+  const refPrivate = new Set(
+    '.ssh .gnupg .aws .azure .kube .docker .npmrc .netrc .pki .password-store .config .local .cache .mozilla .var .t3 .codex .claude .gemini .android .git .git-credentials .bash_history .zsh_history .gradle .npm .gcloud .terraform .vscode .copilot .kde .opencode .dbus .gnome2 .authinfo .cargo .ollama .m2 .agents .nvm .bun .ipython .jupyter .dotnet .gitconfig .modal.toml'.split(
+      ' ',
+    ),
+  )
+  const refPattern =
+    /^(\.env($|\.)|\.claude\.json|id_(rsa|ed25519|ecdsa|dsa)($|\.)|credentials\.json$|secrets?\.json$)|\.(pem|key|p12|pfx|kdbx|jks|keystore|ovpn)$/
+  const refBlocked = (component) => {
+    if (typeof component !== 'string' || !component) return true
+    const name = component.toLowerCase()
+    return (
+      name.startsWith('.lc-part-') ||
+      name === '.lc-trash' ||
+      name === '.' ||
+      name === '..' ||
+      name.includes('\0') ||
+      refPrivate.has(name) ||
+      refPattern.test(name)
+    )
+  }
+
+  // Adversarial boundary cases
+  const edgeCases = [
+    '',
+    '.',
+    '..',
+    '...',
+    '.env',
+    '.ENV',
+    '.env.local',
+    '.envrc',
+    '.env2',
+    '.claude.json',
+    '.CLAUDE.JSON',
+    '.claude.json.bak',
+    '.lc-part-',
+    '.lc-part-abc',
+    '.LC-TRASH',
+    'id_rsa',
+    'ID_RSA.PUB',
+    'id_ed25519',
+    'id_ecdsa.txt',
+    'id_dsa',
+    'id_rsa_backup',
+    'id_other',
+    'credentials.json',
+    'CREDENTIALS.JSON',
+    'credentials.json.bak',
+    'secret.json',
+    'secrets.json',
+    'secret.json5',
+    'a.pem',
+    '.pem',
+    'foo.KEY',
+    'my.keystore',
+    'vpn.OVPN',
+    'a\0.txt',
+    'normal.txt',
+    'report_001_042.txt',
+    'IMG_9999.JPG',
+    '日本語.pdf',
+  ]
+  for (const s of edgeCases) {
+    assert.equal(blocked(s), refBlocked(s), `Oracle mismatch for ${JSON.stringify(s)}`)
+  }
+  const atoms = [
+    '.',
+    'env',
+    'claude',
+    'json',
+    'id_',
+    'rsa',
+    'ed25519',
+    'ecdsa',
+    'dsa',
+    'credentials',
+    'secret',
+    'secrets',
+    'pem',
+    'key',
+    'p12',
+    'pfx',
+    'kdbx',
+    'jks',
+    'keystore',
+    'ovpn',
+    'ssh',
+    'git',
+    'lc-part-',
+    'lc-trash',
+    'txt',
+    'jpg',
+    'report',
+    '_',
+    '-',
+    '\0',
+  ]
+  for (let i = 0; i < 10000; i++) {
+    const parts = randInt(r, 1, 4)
+    let s = ''
+    for (let j = 0; j < parts; j++) {
+      let a = pick(r, atoms)
+      if (r() < 0.35) a = a.toUpperCase()
+      s += a
+    }
+    assert.equal(blocked(s), refBlocked(s), `Random oracle mismatch for ${JSON.stringify(s)}`)
+  }
+
+  // Same-tick external rename invalidation via kernel inotify + clean close()
+  const root = await mkdtemp('/tmp/lc-p15-')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(root + '/Work', { recursive: true })
+  await writeFile(root + '/Work/alpha.txt', 'hello-world-data')
+  const lib = await library([root])
+  t.after(() => lib.close())
+  const before = await lib.list('0/Work', false, '')
+  assert.deepEqual(
+    before.results.map((x) => x.name),
+    ['alpha.txt'],
+  )
+  // External rename inside the same directory (leaves nlink & ino unchanged; coarse mtime may not advance).
+  const { rename } = await import('node:fs/promises')
+  await rename(root + '/Work/alpha.txt', root + '/Work/beta.txt')
+  await new Promise((res) => setTimeout(res, 20))
+  const after = await lib.list('0/Work', false, '')
+  assert.deepEqual(
+    after.results.map((x) => x.name),
+    ['beta.txt'],
+  )
+
+  // Local copy uses kernel FICLONE / copy_file_range and preserves exact bytes + deduping
+  const payload = Buffer.alloc(256 * 1024)
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 31 + 7) & 0xff
+  await writeFile(root + '/Work/big.bin', payload)
+  await manage(lib, { op: 'copy', path: '0/Work/big.bin', dest: '0/Work' }, () => true)
+  const copied = await readFile(root + '/Work/big (1).bin')
+  assert.deepEqual(copied, payload)
+})
+
+// ============================================================================
+// P16: New Counterexamples C11, C13, C14, C15, C18, C19
+//      (Playlist ETag path isolation, inline file 304, RFC 9110 HEAD on JSON,
+//       Brotli static negotiation, CLI PID lock corruption recovery,
+//       duplicates() budget fairness)
+// ============================================================================
+test('P16: playlist ETag path isolation (C11), inline file 304, HEAD JSON 0-byte body (C15), Brotli static, and CLI corrupt PID recovery (C18)', async (t) => {
+  const root = await mkdtemp('/tmp/lc-p16-')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(root + '/doc.txt', 'hello world')
+
+  // Generate a tiny real 2-second MP4 and hardlink it to two paths (same dev, ino, mtimeMs, ctimeMs, size!)
+  const { link } = await import('node:fs/promises')
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=black:s=160x120:d=2',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    root + '/clipA.mp4',
+  ])
+  await link(root + '/clipA.mp4', root + '/clipB.mp4')
+
+  const srv = await start({ roots: [root], ...(await browserConnector(root + '/mock')) })
+  t.after(() => srv.close())
+  const u = new URL(srv.url)
+  const pair = await httpCall(u.origin, '/api/pair', {
+    method: 'POST',
+    headers: { origin: u.origin, 'content-type': 'application/json' },
+    body: { token: u.hash.split('=')[1] },
+  })
+  const h = { origin: u.origin, cookie: pair.cookie }
+
+  // C11: Hardlinked video at clipA.mp4 and clipB.mp4 MUST have distinct playlist ETags!
+  const plA = await httpCall(u.origin, '/api/playlist?path=0/clipA.mp4', { headers: h })
+  const plB = await httpCall(u.origin, '/api/playlist?path=0/clipB.mp4', { headers: h })
+  assert.equal(plA.status, 200)
+  assert.equal(plB.status, 200)
+  assert.ok(plA.headers.etag && plB.headers.etag)
+  assert.notEqual(plA.headers.etag, plB.headers.etag, 'Playlist ETag must vary by request path')
+  assert.ok(plA.buf.toString().includes('clipA.mp4'))
+  assert.ok(plB.buf.toString().includes('clipB.mp4'))
+  // Sending clipA's ETag to clipB must return 200 (never stale 304!), while clipA's ETag to clipA returns 304
+  const cross = await httpCall(u.origin, '/api/playlist?path=0/clipB.mp4', {
+    headers: { ...h, 'if-none-match': plA.headers.etag },
+  })
+  assert.equal(cross.status, 200)
+  const same = await httpCall(u.origin, '/api/playlist?path=0/clipA.mp4', {
+    headers: { ...h, 'if-none-match': plA.headers.etag },
+  })
+  assert.equal(same.status, 304)
+
+  // Inline /api/file returns 304 on matching If-None-Match (without Range), but 206 when Range is sent
+  const f1 = await httpCall(u.origin, '/api/file?path=0/doc.txt', { headers: h })
+  assert.equal(f1.status, 200)
+  const f304 = await httpCall(u.origin, '/api/file?path=0/doc.txt', {
+    headers: { ...h, 'if-none-match': f1.headers.etag },
+  })
+  assert.equal(f304.status, 304)
+  assert.equal(f304.buf.length, 0)
+  const fRange = await httpCall(u.origin, '/api/file?path=0/doc.txt', {
+    headers: { ...h, 'if-none-match': f1.headers.etag, range: 'bytes=0-4' },
+  })
+  assert.equal(fRange.status, 206)
+  assert.equal(fRange.buf.toString(), 'hello')
+
+  // C15: HEAD on JSON endpoints must return 200, valid Content-Length, and 0 body bytes
+  for (const ep of ['/api/status', '/api/list?path=0', '/api/control']) {
+    const headRes = await httpCall(u.origin, ep, { method: 'HEAD', headers: h })
+    assert.equal(headRes.status, 200, `HEAD ${ep}`)
+    assert.equal(headRes.buf.length, 0, `HEAD ${ep} must have empty body`)
+    assert.ok(Number(headRes.headers['content-length']) > 0, `HEAD ${ep} must report Content-Length`)
+  }
+
+  // Brotli static asset negotiation on /app.js
+  const brRes = await httpCall(u.origin, '/app.js', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  })
+  assert.equal(brRes.status, 200)
+  assert.equal(brRes.headers['content-encoding'], 'br')
+  const { brotliDecompressSync } = await import('node:zlib')
+  assert.ok(brotliDecompressSync(brRes.buf).length > brRes.buf.length)
+
+  // C18: CLI PID lock recovery on corrupt/empty/zero/negative/dead lockfiles
+  const cliHome = await mkdtemp('/tmp/lc-p16-cli-')
+  t.after(() => rm(cliHome, { recursive: true, force: true }))
+  const cliState = cliHome + '/.local/state/laptop-connect-cli'
+  await mkdir(cliState, { recursive: true, mode: 0o700 })
+  for (const badPid of ['', 'not-a-pid', '0', '-1', '9999999']) {
+    await writeFile(cliState + '/pid', badPid, { mode: 0o600 })
+    // Run `cli.mjs serve` briefly and terminate cleanly once it prints startup or fails lock check
+    const { spawn } = await import('node:child_process')
+    const child = spawn(process.execPath, ['cli.mjs', 'serve', '--folder', root], {
+      env: { ...process.env, HOME: cliHome },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let out = '',
+      errOut = ''
+    child.stdout.on('data', (d) => (out += d.toString()))
+    child.stderr.on('data', (d) => (errOut += d.toString()))
+    const started = await new Promise((resolve) => {
+      const deadline = setTimeout(() => resolve(false), 4000)
+      child.stdout.on('data', () => {
+        if (out.includes('Server started.')) {
+          clearTimeout(deadline)
+          resolve(true)
+        }
+      })
+      child.once('exit', () => {
+        clearTimeout(deadline)
+        resolve(out.includes('Server started.'))
+      })
+    })
+    child.kill('SIGTERM')
+    await new Promise((resolve) => child.once('exit', resolve))
+    assert.equal(started, true, `CLI deadlocked on corrupt PID file ${JSON.stringify(badPid)}: ${errOut}`)
+  }
+})
+
+// ============================================================================
+// P17: Codebase Hygiene & Requirement Alignment Invariants
+//      (Zero dead offline/legacy code, zero dead CSS classes, zero broken refs)
+// ============================================================================
+test('P17: zero leftover removed-feature code, dead CSS classes, or stale wording across source tree', async () => {
+  const clientFiles = (await readdir('client')).filter((f) => f.endsWith('.jsx'))
+  const clientSrc = (await Promise.all(clientFiles.map((f) => readFile('client/' + f, 'utf8')))).join('\n')
+  const androidFiles = (await readdir('android')).filter((f) => f.endsWith('.java') || f.endsWith('.xml'))
+  const androidSrc = (await Promise.all(androidFiles.map((f) => readFile('android/' + f, 'utf8')))).join('\n')
+  const manifest = await readFile('android/AndroidManifest.xml', 'utf8')
+
+  // Removed Offline files feature & dead pre-1.6 APIs must not linger anywhere
+  assert.ok(!/LocalFiles/.test(androidSrc), 'Removed LocalFiles provider must not appear in android/')
+  assert.ok(!/\.offline\b/.test(androidSrc), 'Removed .offline file cleanup must not linger in android/')
+  assert.ok(!/bridge\.(send|cancel)\(/.test(clientSrc), 'Dead pre-1.6 bridge.send/cancel must not linger')
+  assert.ok(!/save offline/i.test(clientSrc), 'Removed Save offline copy must not linger in client/')
+  assert.ok(!/open Phone access/i.test(clientSrc), 'Stale "open Phone access" wording must not linger')
+  assert.ok(manifest.includes('android:allowBackup="false"'), 'AndroidManifest must keep allowBackup=false')
+
+  // Every CSS class in client/style.css and client/desktop.css must be referenced in JSX (excluding hljs/dynamic classes)
+  for (const cssFile of ['client/style.css', 'client/desktop.css']) {
+    const css = await readFile(cssFile, 'utf8')
+    const classes = new Set([...css.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map((m) => m[1]))
+    const dead = [...classes].filter(
+      (c) => !clientSrc.includes(c) && !/^(hljs|color\d|viewing-|woff2$)/.test(c),
+    )
+    assert.deepEqual(dead, [], `Dead CSS classes found in ${cssFile}: ${dead.join(', ')}`)
+  }
+})

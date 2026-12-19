@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Laptop,
@@ -224,10 +224,15 @@ function Sheet({ title, close, children }) {
     </dialog>
   )
 }
-const FileRow = React.memo(function FileRow({ item, grid, subtitle, starred, onOpen, onMenu }) {
+const FileRow = React.memo(function FileRow({ item, grid, subtitle, starred, onOpen, onMenu, onPrefetch }) {
   return (
     <div className="row">
-      <button className="entry" onClick={() => onOpen(item)} title={item.name}>
+      <button
+        className="entry"
+        onClick={() => onOpen(item)}
+        onPointerDown={item.dir ? () => onPrefetch(item.path) : undefined}
+        title={item.name}
+      >
         <Glyph item={item} />
         {grid && kind(item) === 'video' && (
           <span className="movieTag">
@@ -257,8 +262,11 @@ function Browser({ status, changeLaptop, choose }) {
     tool({ initial, item })
   }
   const folderCache = useRef(new Map())
+  const prefetching = useRef(new Set())
+  const lastSearch = useRef(null)
   const refresh = () => {
     mediaCache.current = null
+    lastSearch.current = null
     folderCache.current.clear()
     reload((t) => t + 1)
   }
@@ -332,6 +340,30 @@ function Browser({ status, changeLaptop, choose }) {
       go({ ...route, file: item }, !!file)
     }
   }
+  const openRef = useRef(open)
+  openRef.current = open
+  const onOpenRow = useCallback((it) => openRef.current(it), [])
+  const onMenuRow = useCallback((it) => show(it), [])
+  const prefetchFolder = useCallback(
+    (dirPath) => {
+      const folderKey = `${hidden ? 1 : 0}:${dirPath}`
+      const existing = folderCache.current.get(folderKey)
+      if ((existing && existing.until > Date.now()) || prefetching.current.has(folderKey)) return
+      prefetching.current.add(folderKey)
+      const p = new URLSearchParams({ path: dirPath })
+      if (hidden) p.set('hidden', '1')
+      api('list?' + p)
+        .then(({ results }) => {
+          const fc = folderCache.current
+          fc.delete(folderKey)
+          fc.set(folderKey, { results, until: Date.now() + 30000 })
+          if (fc.size > 64) fc.delete(fc.keys().next().value)
+        })
+        .catch(() => {})
+        .finally(() => prefetching.current.delete(folderKey))
+    },
+    [hidden],
+  )
   useEffect(() => {
     function queued() {
       launch('jobs')
@@ -383,6 +415,25 @@ function Browser({ status, changeLaptop, choose }) {
   useEffect(() => {
     const controller = new AbortController()
     const folderKey = browse && !query ? `${hidden ? 1 : 0}:${path}` : ''
+    const searchScope = `${page}:${path}:${hidden ? 1 : 0}:${filter}:${tick}`
+    const qLow = query.toLowerCase()
+    const prev = lastSearch.current
+    if (
+      (browse || media) &&
+      qLow &&
+      prev &&
+      prev.scope === searchScope &&
+      !prev.partial &&
+      prev.until > Date.now() &&
+      prev.query &&
+      qLow.includes(prev.query)
+    ) {
+      setItems(prev.results.filter((it) => it.name.toLowerCase().includes(qLow)))
+      cut(false)
+      more(100)
+      warn('')
+      return () => controller.abort()
+    }
     const swr = folderKey ? folderCache.current.get(folderKey) : null
     if (swr && swr.until > Date.now()) {
       setItems(swr.results)
@@ -417,13 +468,22 @@ function Browser({ status, changeLaptop, choose }) {
               : {
                   results: collection
                     ? (await api('items', { paths: collection.split('\0') }, controller.signal)).filter((i) =>
-                        i.name.toLowerCase().includes(query.toLowerCase()),
+                        i.name.toLowerCase().includes(qLow),
                       )
                     : [],
                 }
           if (!controller.signal.aborted) {
             if (media && !reuse)
               mediaCache.current = { key, results, partial, filter, until: Date.now() + 30000 }
+            if ((browse || media) && qLow && !partial) {
+              lastSearch.current = {
+                scope: searchScope,
+                query: qLow,
+                results,
+                partial: false,
+                until: Date.now() + 30000,
+              }
+            }
             if (folderKey) {
               const fc = folderCache.current
               fc.delete(folderKey)
@@ -441,7 +501,7 @@ function Browser({ status, changeLaptop, choose }) {
             )
         }
       },
-      query ? 120 : 0,
+      query ? 90 : 0,
     )
     return () => {
       clearTimeout(timer)
@@ -606,7 +666,12 @@ function Browser({ status, changeLaptop, choose }) {
               {quick.map((item, i) => {
                 const Icon = Object.hasOwn(shortcuts, item.name) ? shortcuts[item.name] : HardDrive
                 return (
-                  <button key={item.path} className={'shortcut color' + (i % 6)} onClick={() => open(item)}>
+                  <button
+                    key={item.path}
+                    className={'shortcut color' + (i % 6)}
+                    onPointerDown={() => prefetchFolder(item.path)}
+                    onClick={() => open(item)}
+                  >
                     <span>
                       <Icon size={22} />
                     </span>
@@ -721,8 +786,9 @@ function Browser({ status, changeLaptop, choose }) {
                     grid={grid}
                     subtitle={subtitle}
                     starred={starSet.has(item.path)}
-                    onOpen={open}
-                    onMenu={show}
+                    onOpen={onOpenRow}
+                    onMenu={onMenuRow}
+                    onPrefetch={prefetchFolder}
                   />
                 )
               })}

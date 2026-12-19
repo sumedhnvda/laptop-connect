@@ -6,15 +6,12 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
-import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Toast;
 import org.json.*;
 import java.io.*;
-import java.net.*;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 
 // Only user-selected streams enter this queue. Web content gets opaque IDs,
 // never Android URIs, arbitrary network destinations or the app cookie.
@@ -69,8 +66,8 @@ final class Incoming {
         return res.isEmpty() ? "Shared file" : res;
     }
 
-    Incoming(Activity a, WebView w, String origin, String cookie) {
-        this.activity=a; this.web=w; 
+    Incoming(Activity a, WebView w) {
+        this.activity=a; this.web=w;
     }
 
     @JavascriptInterface public String model() { return Build.MODEL; }

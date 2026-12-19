@@ -20,11 +20,17 @@ final class Tasks {
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean pending=new AtomicBoolean();
     private static volatile boolean interrupted,working;
+    private static volatile String activeId;
+    private static volatile long activeOffset;
+    private static volatile long snapshotVersion=1,cachedVersion=-1;
+    private static volatile boolean cachedActive,cachedWifi;
+    private static volatile String cachedSnapshot;
     private static final int CHUNK=4*1024*1024;
     private static String origin,cookie;
     // Network calls run serially on worker. Bind queued operations to the
     // original approval even after the same computer has been paired again.
     private static JSONObject current;
+    static void bump(){snapshotVersion++;}
     static SharedPreferences db(Context c){return c.getSharedPreferences("transfers",0);}
     static File source(Context c,JSONObject j){return new File(c.getFilesDir(),j.optString("id")+".source");}
     static File temp(Context c,JSONObject j){return new File(c.getFilesDir(),j.optString("id")+".part");}
@@ -37,6 +43,7 @@ final class Tasks {
     static void add(Context c,JSONObject j){
         if(!j.has("grant"))try{j.put("grant",db(c).getString("grant:"+j.optString("target"),""));}catch(JSONException ignored){}
         db(c).edit().putString("j:"+j.optString("id"),j.toString()).apply();
+        bump();
     }
     static ArrayList<JSONObject> records(Context c,String prefix){
         ArrayList<JSONObject> all=new ArrayList<>();
@@ -51,20 +58,29 @@ final class Tasks {
         try{return new JSONObject(db(c).getString("j:"+id,"")).getString("name");}catch(Exception e){return "File";}
     }
     static String snapshot(Context c){
+        long ver=snapshotVersion;
+        boolean active=working||pending.get();
+        boolean onWifi=wifi(c);
+        String hit=cachedSnapshot;
+        if(hit!=null&&cachedVersion==ver&&cachedActive==active&&cachedWifi==onWifi)return hit;
         try{
             JSONArray list=new JSONArray();
             for(JSONObject j:records(c,"j:")){
                 j.remove("uri");j.remove("marker");j.remove("grant");j.remove("fromGrant");j.remove("stamp");j.remove("etag");
-                if(!working&&!pending.get()&&("Running".equals(j.optString("state"))||"Queued".equals(j.optString("state")))){
-                    j.put("state",j.optBoolean("wifi")&&!wifi(c)?"Waiting for Wi-Fi":"Paused");
+                if(working&&j.optString("id").equals(activeId)&&activeOffset>j.optLong("offset"))
+                    j.put("offset",activeOffset);
+                if(!active&&("Running".equals(j.optString("state"))||"Queued".equals(j.optString("state")))){
+                    j.put("state",j.optBoolean("wifi")&&!onWifi?"Waiting for Wi-Fi":"Paused");
                 }
                 list.put(j);
             }
             JSONArray rules=rules(c);
             for(int i=0;i<rules.length();i++){rules.getJSONObject(i).remove("uri");rules.getJSONObject(i).remove("grant");}
             File dir=c.getFilesDir();
-            return new JSONObject().put("jobs",list).put("rules",rules)
+            String res=new JSONObject().put("jobs",list).put("rules",rules)
                 .put("free",dir.getUsableSpace()).put("total",dir.getTotalSpace()).toString();
+            cachedVersion=ver;cachedActive=active;cachedWifi=onWifi;cachedSnapshot=res;
+            return res;
         }catch(Exception e){return "{\"jobs\":[],\"rules\":[]}";}
     }
     static synchronized void command(Context c,String id,String op)throws Exception{
@@ -76,15 +92,14 @@ final class Tasks {
                 command(c,j.getString("id"),"remove");
             SharedPreferences.Editor ed=prefs.edit();
             for(String k:prefs.getAll().keySet())if(k.startsWith("seen:"+id+":"))ed.remove(k);
-            ed.apply();
+            ed.apply();bump();
             SyncJob.schedule(c);return;
         }
         JSONObject j=new JSONObject(prefs.getString("j:"+id,""));
         if("remove".equals(op)){
-            prefs.edit().remove("j:"+id).remove("paused:"+id).apply();
+            prefs.edit().remove("j:"+id).remove("paused:"+id).apply();bump();
             worker.execute(()->{
                 source(c,j).delete();temp(c,j).delete();
-                new File(c.getFilesDir(),id+".offline").delete();
             });
             return;
         }
@@ -154,9 +169,13 @@ final class Tasks {
                     }
                 }
                 int kept=0;
-                for(JSONObject j:records(c,"j:"))if("Done".equals(j.optString("state"))&&++kept>150)
-                    db(c).edit().remove("j:"+j.optString("id")).apply();
-            }catch(Exception ignored){}finally{current=null;working=false;done.run();}
+                SharedPreferences.Editor prune=null;
+                for(JSONObject j:records(c,"j:"))if("Done".equals(j.optString("state"))&&++kept>150){
+                    if(prune==null)prune=db(c).edit();
+                    prune.remove("j:"+j.optString("id"));
+                }
+                if(prune!=null){prune.apply();bump();}
+            }catch(Exception ignored){}finally{current=null;activeId=null;activeOffset=0;working=false;bump();done.run();}
         });
     }
     static class Problem extends IOException{Problem(String msg){super(msg);}}
@@ -230,21 +249,32 @@ final class Tasks {
             for(String child:j.getString("sub").split("/")){
                 if(child.isEmpty())continue;
                 HttpURLConnection h=request(j.getString("target"),"/api/mkdir?path="+Uri.encode(folder));
+                boolean ok=false;
                 try{
                     h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");
                     try(OutputStream out=h.getOutputStream()){out.write(new JSONObject().put("name",child).toString().getBytes("UTF-8"));}
-                    if(h.getResponseCode()!=409)reply(h);
-                }finally{h.disconnect();}
+                    int code=h.getResponseCode();
+                    if(code==409){
+                        InputStream err=h.getErrorStream();
+                        if(err!=null)try(InputStream s=err){byte[] drain=new byte[1024];while(s.read(drain)>=0){}}
+                        ok=true;
+                    }else{
+                        reply(h);
+                        ok=true;
+                    }
+                }finally{if(!ok)h.disconnect();}
                 folder+="/"+child;
             }
         }
         if(j.has("from")&&j.optLong("size")<0){
             HttpURLConnection h=request(j.getString("from"),"/api/download?path="+Uri.encode(j.getString("src")));
+            boolean ok=false;
             try{
                 h.setRequestMethod("HEAD");
                 if(h.getResponseCode()!=200||h.getContentLengthLong()<0||h.getHeaderField("ETag")==null)throw new Problem("Update and reconnect the source laptop.");
                 j.put("size",h.getContentLengthLong()).put("etag",h.getHeaderField("ETag"));save(c,j);
-            }finally{h.disconnect();}
+                ok=true;
+            }finally{if(!ok)h.disconnect();}
         }
         long total=j.getLong("size"),pos=j.optLong("offset");
         String url="/api/part?path="+Uri.encode(j.getString("path"))+"&name="+Uri.encode(j.getString("name"))
@@ -303,7 +333,10 @@ final class Tasks {
             throw new Problem(code==412?"File changed. Remove and download again.":"Reconnect to the laptop and retry.");
         }
         return new FilterInputStream(h.getInputStream()){
-            public void close()throws IOException{try{super.close();}finally{h.disconnect();}}
+            private boolean eof;
+            @Override public int read()throws IOException{int r=super.read();if(r<0)eof=true;return r;}
+            @Override public int read(byte[] b,int off,int len)throws IOException{int r=super.read(b,off,len);if(r<0)eof=true;return r;}
+            @Override public void close()throws IOException{try{super.close();}finally{if(!eof)h.disconnect();}}
         };
     }
     static String mimeType(String name){
@@ -317,18 +350,21 @@ final class Tasks {
         File tmp=temp(c,j);
         if(!j.has("etag")){
             HttpURLConnection h=request(target,"/api/download?path="+Uri.encode(path));
+            boolean ok=false;
             try{
                 h.setRequestMethod("HEAD");
                 if(h.getResponseCode()!=200||h.getHeaderField("ETag")==null||h.getContentLengthLong()<0)
                     throw new Problem("Update or reconnect your laptop.");
                 j.put("size",h.getContentLengthLong()).put("etag",h.getHeaderField("ETag"));save(c,j);
-            }finally{h.disconnect();}
+                ok=true;
+            }finally{if(!ok)h.disconnect();}
         }
         long total=j.getLong("size");
         try(RandomAccessFile out=new RandomAccessFile(tmp,"rw")){
             long pos=Math.min(out.length(),j.optLong("offset"));
             out.setLength(pos);out.seek(pos);
             byte[] buf=new byte[262144];
+            int chunksSinceSync=0;
             while(pos<total){
                 check(c,j);
                 long end=Math.min(total,pos+CHUNK)-1;
@@ -336,7 +372,12 @@ final class Tasks {
                     for(int n;(n=in.read(buf))>=0;){check(c,j);out.write(buf,0,n);pos+=n;}
                 }
                 if(pos!=end+1)throw new EOFException();
-                out.getChannel().force(false);j.put("offset",pos);save(c,j);
+                activeId=j.optString("id");activeOffset=pos;
+                if(++chunksSinceSync>=4||pos==total){
+                    out.getChannel().force(false);
+                    chunksSinceSync=0;
+                    j.put("offset",pos);save(c,j);
+                }else bump();
             }
         }
         check(c,j);
@@ -371,7 +412,7 @@ final class Tasks {
             }
         }catch(Exception e){try{rule.put("summary","Scan interrupted. Check folder access and retry.");}catch(Exception ignored){}}
         synchronized(Tasks.class){
-            if(db(c).contains("r:"+id))db(c).edit().putString("r:"+id,rule.toString()).apply();
+            if(db(c).contains("r:"+id)){db(c).edit().putString("r:"+id,rule.toString()).apply();bump();}
         }
     }
     static void walk(Context c,JSONObject rule,Uri tree,String parent,String sub,Set<String> active,int[] count,Set<String> visited)throws Exception{

@@ -20,7 +20,7 @@ public final class MainActivity extends Activity {
     private static native void updateNetwork(String interfaces);
     private WebView web;
     private Incoming incoming;
-    private String origin, cookie, download, selected;
+    private String origin, cookie, download;
     private ConnectivityManager manager;
     private View video;
     private WebChromeClient.CustomViewCallback callback;
@@ -82,7 +82,7 @@ public final class MainActivity extends Activity {
         origin = result[0];
         cookie = "lc_android=" + result[1];
         web = new WebView(this);
-        incoming = new Incoming(this, web, origin, cookie);
+        incoming = new Incoming(this, web);
         web.addJavascriptInterface(incoming, "LaptopTransfers");
         web.addJavascriptInterface(new TransferBridge(this), "LibraryTasks");
         incoming.receive(getIntent());
@@ -131,11 +131,11 @@ public final class MainActivity extends Activity {
         web.setDownloadListener((url, agent, header, type, size) -> {
             if (!url.startsWith(origin + "/api/download?") || download != null) return;
             download = url;
-            selected = TransferBridge.selectedLaptop(this);
-            if(selected!=null && !selected.isEmpty()){
-                TransferBridge.enqueueDownload(this,selected,Uri.parse(url).getQueryParameter("path"),
-                    Uri.parse(url).getQueryParameter("path").replaceFirst("^.*/",""));
-                download=null;
+            String selected = TransferBridge.selectedLaptop(this);
+            String remotePath = Uri.parse(url).getQueryParameter("path");
+            if (selected != null && !selected.isEmpty() && remotePath != null && !remotePath.isEmpty()) {
+                TransferBridge.enqueueDownload(this, selected, remotePath, remotePath.replaceFirst("^.*/", ""));
+                download = null;
                 return;
             }
             Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -225,7 +225,6 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         manager.unregisterNetworkCallback(changes);
-        
         if (web != null) web.destroy();
         super.onDestroy();
     }

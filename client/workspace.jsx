@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import { bytes, IconBtn } from './common'
 const tasks = window.LibraryTasks
+const folderCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const labels = {
   devices: 'Devices',
   jobs: 'Transfers',
@@ -245,7 +246,7 @@ export function Workspace({
         if (!ac.signal.aborted)
           list([
             ...(dest === '0' ? (places || []).slice(1) : []),
-            ...d.results.filter((x) => x.dir).sort((a, b) => a.name.localeCompare(b.name)),
+            ...d.results.filter((x) => x.dir).sort((a, b) => folderCollator.compare(a.name, b.name)),
           ])
       })
       .catch((e) => {
@@ -308,7 +309,7 @@ export function Workspace({
       </div>
     </section>
   )
-  const entries = state.jobs.filter((j) => !j.rule && j.kind !== 'Offline')
+  const entries = state.jobs.filter((j) => !j.rule)
   const completed = entries.filter((j) => j.state === 'Done')
   const ongoing = entries.filter((j) => j.state !== 'Done')
   const backups = state.jobs.filter((j) => j.rule)
@@ -819,7 +820,8 @@ export function Workspace({
                   </>
                 ) : (
                   <p>
-                    On the laptop, open Phone access to allow rename, move, trash and restore for this phone.
+                    On the laptop, turn on file management for this phone under Paired devices to allow rename,
+                    move, trash and restore.
                   </p>
                 )}
               </>

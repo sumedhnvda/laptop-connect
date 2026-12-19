@@ -54,7 +54,6 @@ export function Gate({ admin, error, pair }) {
           </details>
         )}
       </div>
-      <DesktopTour open={tour} close={closeTour} />
     </main>
   )
 }
@@ -184,6 +183,10 @@ export function Console() {
     let hadPollError = false
     async function poll() {
       if (!active || inFlight) return
+      if (document.hidden) {
+        timer = setTimeout(poll, 1000)
+        return
+      }
       inFlight = true
       clearTimeout(timer)
       try {

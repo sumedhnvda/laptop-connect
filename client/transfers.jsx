@@ -22,26 +22,6 @@ function nativeItems() {
 }
 function upload(item, target, path, progress, signal) {
   return new Promise((resolve, reject) => {
-    if (item.id) {
-      const moved = (e) => {
-        if (e.detail.id === item.id) progress(e.detail.sent)
-      }
-      const sent = (e) => {
-        if (e.detail.id !== item.id) return
-        window.removeEventListener('lc-progress', moved)
-        window.removeEventListener('lc-sent', sent)
-        signal.removeEventListener('abort', abort)
-        if (e.detail.error) reject(Error(e.detail.error))
-        else resolve(e.detail)
-      }
-      const abort = () => bridge.cancel()
-      signal.addEventListener('abort', abort)
-      window.addEventListener('lc-progress', moved)
-      window.addEventListener('lc-sent', sent)
-      if (!bridge.send(item.id, target, path))
-        sent({ detail: { id: item.id, error: 'Select the file again.' } })
-      return
-    }
     const req = new XMLHttpRequest()
     req.open('POST', '/api/upload?' + new URLSearchParams({ path, name: item.name }))
     req.setRequestHeader('Content-Type', 'application/octet-stream')

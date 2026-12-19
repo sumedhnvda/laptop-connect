@@ -332,6 +332,42 @@ func TestLocalUI(t *testing.T) {
 	}
 }
 
+func TestBundleETagAndNotModified(t *testing.T) {
+	c := &client{phase: "idle"}
+	assets := fstest.MapFS{
+		"index.html":        {Data: []byte("<!doctype html>")},
+		"app.js":            {Data: []byte("console.log('foldway')")},
+		"app.css":           {Data: []byte("body{margin:0}")},
+		"chunk-ABCD1234.js": {Data: []byte("export const x = 1;")},
+	}
+	h := c.handler("127.0.0.1:6543", "proof", assets)
+
+	req1 := httptest.NewRequest("GET", "http://127.0.0.1:6543/app.js", nil)
+	req1.AddCookie(&http.Cookie{Name: "lc_android", Value: "proof"})
+	res1 := httptest.NewRecorder()
+	h.ServeHTTP(res1, req1)
+	if res1.Code != 200 || res1.Header().Get("ETag") == "" || res1.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("unexpected first app.js response: code=%d etag=%q cc=%q", res1.Code, res1.Header().Get("ETag"), res1.Header().Get("Cache-Control"))
+	}
+
+	req2 := httptest.NewRequest("GET", "http://127.0.0.1:6543/app.js", nil)
+	req2.AddCookie(&http.Cookie{Name: "lc_android", Value: "proof"})
+	req2.Header.Set("If-None-Match", res1.Header().Get("ETag"))
+	res2 := httptest.NewRecorder()
+	h.ServeHTTP(res2, req2)
+	if res2.Code != http.StatusNotModified || res2.Body.Len() != 0 {
+		t.Fatalf("expected 304 Not Modified on matching ETag, got code=%d body=%d", res2.Code, res2.Body.Len())
+	}
+
+	req3 := httptest.NewRequest("GET", "http://127.0.0.1:6543/chunk-ABCD1234.js", nil)
+	req3.AddCookie(&http.Cookie{Name: "lc_android", Value: "proof"})
+	res3 := httptest.NewRecorder()
+	h.ServeHTTP(res3, req3)
+	if res3.Code != 200 || !strings.Contains(res3.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("expected immutable Cache-Control on hashed chunk, got %q", res3.Header().Get("Cache-Control"))
+	}
+}
+
 type localTransport struct{ peer string }
 
 func (l localTransport) RoundTrip(r *http.Request) (*http.Response, error) {

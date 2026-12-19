@@ -71,6 +71,7 @@ final class TransferBridge {
             rule.put("uri",uri.toString()).put("name",tree.substring(tree.lastIndexOf('/')+1));
             Tasks.db(c).edit().remove("pending").putString("r:"+rule.getString("id"),rule.toString())
                 .putBoolean("scan",true).apply();
+            Tasks.bump();
             SyncJob.schedule(c);
             TransferService.kick(c);
         }catch(Exception e){Toast.makeText(c,"Select a readable folder",Toast.LENGTH_LONG).show();}

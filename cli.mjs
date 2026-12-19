@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -130,21 +131,33 @@ function status(s) {
         s.approval.code,
     )
 }
+async function writeAtomic(target, data) {
+  const tmp = target + '.' + randomUUID() + '.tmp'
+  try {
+    await fs.writeFile(tmp, data, { flag: 'wx', mode: 0o600 })
+    await fs.rename(tmp, target)
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {})
+    throw e
+  }
+}
 async function serve(config) {
   const lock = dir + '/pid'
   try {
     await fs.writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
   } catch (e) {
     if (e.code !== 'EEXIST') throw e
-    const pid = Number(await fs.readFile(lock, 'utf8'))
-    let stale = false
-    try {
-      process.kill(pid, 0)
-    } catch (error) {
-      stale = error.code === 'ESRCH'
+    const pid = Number((await fs.readFile(lock, 'utf8')).trim())
+    let stale = !Number.isInteger(pid) || pid <= 0
+    if (!stale) {
+      try {
+        process.kill(pid, 0)
+      } catch (error) {
+        stale = error.code === 'ESRCH'
+      }
     }
     requireThat(stale, 'A server is already running. Use foldway-cli status.')
-    await fs.unlink(lock)
+    await fs.unlink(lock).catch(() => {})
     await fs.writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
   }
   let server,
@@ -161,7 +174,7 @@ async function serve(config) {
     server = await start({ roots: config.roots, stateDir: dir, serverName: config.name })
     const control = await controlClient(server.url)
     let state = await control('start', config.mode)
-    await fs.writeFile(runFile, server.url, { mode: 0o600 })
+    await writeAtomic(runFile, server.url)
     process.once('SIGTERM', stop)
     process.once('SIGINT', stop)
     console.log('Server started. Use foldway-cli status in another terminal.')
@@ -215,9 +228,7 @@ async function main() {
       s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', '$$$$') +
       '"'
     await fs.mkdir(unitDir, { recursive: true })
-    const cfgTmp = configFile + '.' + process.pid + '.tmp'
-    await fs.writeFile(cfgTmp, JSON.stringify(config), { mode: 0o600 })
-    await fs.rename(cfgTmp, configFile)
+    await writeAtomic(configFile, JSON.stringify(config))
     await fs.writeFile(
       path.join(unitDir, unit),
       [

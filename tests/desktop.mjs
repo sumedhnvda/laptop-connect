@@ -43,6 +43,12 @@ try {
   const click = (name) => p.getByRole('button', { name, exact: true }).click()
   const state = () => p.evaluate(async () => (await fetch('/api/control')).json())
   await open()
+  // Regression check (C10): unauthenticated <Gate> must render cleanly with zero pageerror crashes
+  const gatePage = await browser.newPage({ colorScheme: 'dark', viewport: { width: 1060, height: 830 } })
+  gatePage.on('pageerror', (err) => errors.push(err.message))
+  await gatePage.goto(new URL(server.url).origin + '/')
+  await gatePage.getByText('Open on your laptop', { exact: true }).waitFor()
+  await gatePage.close()
   await p.getByText('Phone connected').waitFor()
   await p.locator('progress').waitFor()
   assert.equal(await p.getByText('Browse files', { exact: true }).count(), 0)

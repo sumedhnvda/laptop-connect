@@ -118,14 +118,15 @@ try {
   for (let i = 0; i < 100; i++) await httpGet(u.origin + '/api/control', { cookie }, agent)
   const qrAfter = (performance.now() - t0) / 100
 
-  // 4. Static app.js serving (disk read vs cached gzip & 304)
+  // 4. Static app.js serving (disk read vs cached Brotli/gzip & 304)
   t0 = performance.now()
   for (let i = 0; i < 50; i++) await fs.readFile('dist/app.js')
   const staticBefore = (performance.now() - t0) / 50
   const firstApp = await httpGet(u.origin + '/app.js', { 'accept-encoding': 'gzip' }, agent)
+  const firstAppBr = await httpGet(u.origin + '/app.js', { 'accept-encoding': 'br, gzip' }, agent)
   t0 = performance.now()
   for (let i = 0; i < 100; i++) {
-    await httpGet(u.origin + '/app.js', { 'if-none-match': firstApp.headers.etag, 'accept-encoding': 'gzip' }, agent)
+    await httpGet(u.origin + '/app.js', { 'if-none-match': firstApp.headers.etag, 'accept-encoding': 'br, gzip' }, agent)
   }
   const staticAfter = (performance.now() - t0) / 100
 
@@ -282,6 +283,10 @@ if lib.renameat2(a,b,x,y,1): sys.exit(c.get_errno())`
   t0 = performance.now()
   await lib.add('0/PubBench', 'linked.bin', { stagedFile: root + '/PubBench/staged.bin' }, () => true)
   const publishAfter = performance.now() - t0
+  // 9b. Local file copy 32 MiB (userspace stream vs kernel FICLONE/copy_file_range)
+  t0 = performance.now()
+  await manage(lib, { op: 'copy', path: '0/PubBench/src.bin', dest: '0/PubBench' }, () => true)
+  const copyAfter = performance.now() - t0
   parts.close()
 
   // 10. Media thumbnail revalidation (sharp decode vs instant 304 ETag match)
@@ -312,10 +317,11 @@ if lib.renameat2(a,b,x,y,1): sys.exit(c.get_errno())`
     { name: 'Atomic relocate (renameat2)', before: +relocateBefore.toFixed(2), after: +relocateAfter.toFixed(3), speedup: +(relocateBefore / relocateAfter).toFixed(1) },
     { name: 'Duplicates scan (160 MiB non-dups)', before: +dupBefore.toFixed(2), after: +dupAfter.toFixed(3), speedup: +(dupBefore / dupAfter).toFixed(1) },
     { name: 'Upload finalize 32 MiB (hardlink)', before: +publishBefore.toFixed(2), after: +publishAfter.toFixed(3), speedup: +(publishBefore / publishAfter).toFixed(1) },
+    { name: 'Local copy 32 MiB (FICLONE/kernel)', before: +publishBefore.toFixed(2), after: +copyAfter.toFixed(3), speedup: +(publishBefore / copyAfter).toFixed(1) },
     { name: 'Thumbnail ETag 304 vs decode', before: +thumbDecode.toFixed(2), after: +thumbReval.toFixed(3), speedup: +(thumbDecode / thumbReval).toFixed(1) },
     { name: 'Client sort 2.5k items', before: +sortBefore.toFixed(2), after: +sortAfter.toFixed(3), speedup: +(sortBefore / sortAfter).toFixed(1) },
     { name: 'Row kind()+date() x2.5k', before: +rowRenderBefore.toFixed(2), after: +rowRenderAfter.toFixed(3), speedup: +(rowRenderBefore / rowRenderAfter).toFixed(1) },
-    { name: 'Static app.js (304/gzip)', before: +staticBefore.toFixed(3), after: +staticAfter.toFixed(3), gzipBytes: firstApp.bytes },
+    { name: 'Static app.js (304/br/gzip)', before: +staticBefore.toFixed(3), after: +staticAfter.toFixed(3), gzipBytes: firstApp.bytes, brotliBytes: firstAppBr.bytes },
     { name: 'API /list gzip payload', rawBytes: listRaw.bytes, gzipBytes: listGz.bytes, compressionRatio: +(listRaw.bytes / listGz.bytes).toFixed(1) },
   ]
   console.log(JSON.stringify(results, null, 2))

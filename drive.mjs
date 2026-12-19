@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import { createReadStream, lstatSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -9,6 +10,7 @@ import { blocked, fail } from './files.mjs'
 const EDGE_BYTES = 4096
 const EDGE_THRESHOLD = 16384
 const READ_HWM = 262144
+const HASH_CONCURRENCY = Math.min(8, Math.max(4, availableParallelism()))
 
 function visible(name) {
   if (
@@ -48,19 +50,17 @@ async function edgeDigestHandle(handle, size, check) {
   }
   const head = Buffer.allocUnsafe(EDGE_BYTES)
   const tail = Buffer.allocUnsafe(EDGE_BYTES)
-  let r1 = 0
-  while (r1 < EDGE_BYTES) {
-    const { bytesRead } = await handle.read(head, r1, EDGE_BYTES - r1, r1)
-    if (!bytesRead) break
-    r1 += bytesRead
-  }
-  let r2 = 0
   const tailPos = size - EDGE_BYTES
-  while (r2 < EDGE_BYTES) {
-    const { bytesRead } = await handle.read(tail, r2, EDGE_BYTES - r2, tailPos + r2)
-    if (!bytesRead) break
-    r2 += bytesRead
+  async function readFull(buf, pos) {
+    let total = 0
+    while (total < EDGE_BYTES) {
+      const { bytesRead } = await handle.read(buf, total, EDGE_BYTES - total, pos + total)
+      if (!bytesRead) break
+      total += bytesRead
+    }
+    return total
   }
+  const [r1, r2] = await Promise.all([readFull(head, 0), readFull(tail, tailPos)])
   permitted(check)
   h.update(head.subarray(0, r1))
   h.update(tail.subarray(0, r2))
@@ -126,7 +126,7 @@ export async function duplicates(lib, key, check) {
         // Respect exact candidate limit even during pre-filter.
         const slice = files.slice(0, remaining)
         remaining = 0
-        const edgeHashes = await mapLimited(slice, 4, (f) => edgeFingerprint(lib, f.path, size, check))
+        const edgeHashes = await mapLimited(slice, HASH_CONCURRENCY, (f) => edgeFingerprint(lib, f.path, size, check))
         const edgeBuckets = new Map()
         for (let i = 0; i < slice.length; i++) {
           const eh = edgeHashes[i]
@@ -148,7 +148,7 @@ export async function duplicates(lib, key, check) {
         return { groups, partial: true }
       }
       remaining -= files.length
-      const edgeHashes = await mapLimited(files, 4, (f) => edgeFingerprint(lib, f.path, size, check))
+      const edgeHashes = await mapLimited(files, HASH_CONCURRENCY, (f) => edgeFingerprint(lib, f.path, size, check))
       const edgeBuckets = new Map()
       for (let i = 0; i < files.length; i++) {
         const eh = edgeHashes[i]
@@ -157,13 +157,44 @@ export async function duplicates(lib, key, check) {
       }
       for (const bucket of edgeBuckets.values()) {
         if (bucket.length < 2) continue
-        // Charge budget for full-hash candidates and hash in parallel.
+        // Charge budget for full-hash candidates and hash all in-budget candidates before signaling partial.
         const toHash = []
+        let hitBudget = false
         for (const f of bucket) {
-          if ((budget -= f.size) < 0) return { groups, partial: true }
+          if (budget < f.size) {
+            hitBudget = true
+            break
+          }
+          budget -= f.size
           toHash.push(f)
         }
-        const fullHashes = await mapLimited(toHash, 4, (f) => fingerprint(lib, f.path, check))
+        if (toHash.length >= 2) {
+          const fullHashes = await mapLimited(toHash, HASH_CONCURRENCY, (f) => fingerprint(lib, f.path, check))
+          const hashes = new Map()
+          for (let i = 0; i < toHash.length; i++) {
+            const hash = fullHashes[i]
+            if (!hashes.has(hash)) hashes.set(hash, [])
+            const g = hashes.get(hash)
+            g.push(toHash[i])
+            if (g.length === 2) groups.push(g)
+          }
+        }
+        if (hitBudget) return { groups, partial: true }
+      }
+    } else {
+      const toHash = []
+      let hitLimit = false
+      for (const f of files) {
+        if (budget < f.size || remaining <= 0) {
+          hitLimit = true
+          break
+        }
+        budget -= f.size
+        remaining--
+        toHash.push(f)
+      }
+      if (toHash.length >= 2) {
+        const fullHashes = await mapLimited(toHash, HASH_CONCURRENCY, (f) => fingerprint(lib, f.path, check))
         const hashes = new Map()
         for (let i = 0; i < toHash.length; i++) {
           const hash = fullHashes[i]
@@ -173,21 +204,7 @@ export async function duplicates(lib, key, check) {
           if (g.length === 2) groups.push(g)
         }
       }
-    } else {
-      const toHash = []
-      for (const f of files) {
-        if ((budget -= f.size) < 0 || --remaining < 0) return { groups, partial: true }
-        toHash.push(f)
-      }
-      const fullHashes = await mapLimited(toHash, 4, (f) => fingerprint(lib, f.path, check))
-      const hashes = new Map()
-      for (let i = 0; i < toHash.length; i++) {
-        const hash = fullHashes[i]
-        if (!hashes.has(hash)) hashes.set(hash, [])
-        const g = hashes.get(hash)
-        g.push(toHash[i])
-        if (g.length === 2) groups.push(g)
-      }
+      if (hitLimit) return { groups, partial: true }
     }
   }
   return { groups, partial: false }
@@ -290,8 +307,13 @@ export function staging(dir) {
         if (length > 0) {
           const disk = await fs.statfs(base)
           if (disk.bavail * disk.bsize < 134217728 + length) fail(507, 'Free space on your laptop.')
-          await writevAll(f, chunks)
-          await f.datasync()
+          try {
+            await writevAll(f, chunks)
+            await f.datasync()
+          } catch (e) {
+            await f.truncate(current).catch(() => {})
+            throw e
+          }
         }
       } finally {
         await f.close()
@@ -547,9 +569,9 @@ export async function manage(lib, { op, path: key, name, dest, id, rootIndex }, 
     const dir = f.path === key ? parent : path.dirname(parent + '/' + next + f.path.slice(key.length))
     if (f.dir) await lib.add(dir, f.name, null, check)
     else {
-      const { handle } = await lib.open(f.path)
+      const { handle, stat } = await lib.open(f.path)
       try {
-        await lib.add(dir, f.name, handle.createReadStream({ highWaterMark: READ_HWM, autoClose: false }), check)
+        await lib.add(dir, f.name, { copyFromFd: handle.fd, size: stat.size }, check)
       } finally {
         await handle.close()
       }

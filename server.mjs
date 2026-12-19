@@ -5,13 +5,13 @@ import { createInterface } from 'node:readline'
 import { createServer } from 'node:http'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { randomBytes, createHash, timingSafeEqual, randomInt } from 'node:crypto'
+import { randomBytes, randomUUID, createHash, timingSafeEqual, randomInt } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { statSync, readFileSync } from 'node:fs'
-import { gzipSync } from 'node:zlib'
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib'
 import { once } from 'node:events'
 import QRCode from 'qrcode'
 import { library, sendFile, fail } from './files.mjs'
@@ -79,7 +79,16 @@ function loadStatic(file) {
   const immutable = /-[A-Z0-9]{8}\./.test(file)
   const etag = '"' + st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36) + '"'
   const gz = compressible.has(ext) && raw.length >= 512 ? gzipSync(raw, { level: 6 }) : null
-  const entry = { raw, gz, type, immutable, etag, mtimeMs: st.mtimeMs, size: st.size }
+  const br =
+    compressible.has(ext) && raw.length >= 512
+      ? brotliCompressSync(raw, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
+            [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+          },
+        })
+      : null
+  const entry = { raw, gz, br, type, immutable, etag, mtimeMs: st.mtimeMs, size: st.size }
   if (staticCache.size >= MAX_STATIC_CACHE) staticCache.delete(staticCache.keys().next().value)
   staticCache.set(file, entry)
   return entry
@@ -87,16 +96,17 @@ function loadStatic(file) {
 function json(res, value) {
   res.setHeader('Content-Type', 'application/json')
   const raw = Buffer.from(JSON.stringify(value))
+  const headOnly = res.req?.method === 'HEAD'
   if (res._gzip && raw.length >= 2048) {
-    const gz = gzipSync(raw, { level: 4 })
+    const gz = gzipSync(raw, { level: 1 })
     res.setHeader('Content-Encoding', 'gzip')
     res.setHeader('Vary', 'Accept-Encoding')
     res.setHeader('Content-Length', gz.length)
-    res.end(gz)
+    res.end(headOnly ? undefined : gz)
     return
   }
   res.setHeader('Content-Length', raw.length)
-  res.end(raw)
+  res.end(headOnly ? undefined : raw)
 }
 export async function body(req) {
   const chunks = []
@@ -376,6 +386,7 @@ export async function start({
       shutdown()
       store.forget()
       resume = false
+      lib.close?.()
       lib = next
       configured = next.roots
       unavailable = false
@@ -489,10 +500,12 @@ export async function start({
             res.end()
             return
           }
-          const useGzip = asset.gz && /\bgzip\b/i.test(req.headers['accept-encoding'] || '')
-          const payload = useGzip ? asset.gz : asset.raw
-          if (useGzip) {
-            res.setHeader('Content-Encoding', 'gzip')
+          const enc = req.headers['accept-encoding'] || ''
+          const useBr = asset.br && /\bbr\b/i.test(enc)
+          const useGzip = !useBr && asset.gz && /\bgzip\b/i.test(enc)
+          const payload = useBr ? asset.br : useGzip ? asset.gz : asset.raw
+          if (useBr || useGzip) {
+            res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip')
             res.setHeader('Vary', 'Accept-Encoding')
           }
           res.setHeader('Content-Length', payload.length)
@@ -607,14 +620,15 @@ export async function start({
           }
           return json(res, { ok: true })
         }
-        const device = !admin && cookie ? devices.get(deviceId(cookie)) : undefined
+        const devId = !admin && cookie ? deviceId(cookie) : ''
+        const device = devId ? devices.get(devId) : undefined
         const authorized = admin ? timingSafeStrEqual(cookie, owner) : device?.expires > Date.now()
         const mayUpload = () =>
           !!(
             admin ||
             (phase === 'on' &&
               device?.uploads === true &&
-              devices.get(deviceId(cookie)) === device &&
+              devices.get(devId) === device &&
               device.expires > Date.now())
           )
         if (!admin && authorized && req.headers['x-lc-pair'] && req.headers['x-lc-pair'] !== device.key)
@@ -688,7 +702,7 @@ export async function start({
         }
         if (!admin) {
           if (post && route === '/api/logout') {
-            revoke(deviceId(cookie))
+            revoke(devId)
             res.setHeader('Set-Cookie', '__Host-lc=; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=0')
             return json(res, { ok: true })
           }
@@ -701,7 +715,7 @@ export async function start({
           action = route.slice(5)
         const live = () =>
           !res.destroyed &&
-          (admin || (devices.get(deviceId(cookie)) === device && device.expires > Date.now()))
+          (admin || (devices.get(devId) === device && device.expires > Date.now()))
         const edit = () => live() && (admin || device.manage === true)
         if (post && action === 'workspace') {
           const data = await body(req)
@@ -823,6 +837,7 @@ export async function start({
     upstream: 'http://' + upstream,
     close() {
       parts.close()
+      lib.close?.()
       clearInterval(reap)
       shutdown()
       client.close()
@@ -841,7 +856,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     installed: !!process.env.LC_LAUNCH_FILE,
   })
   const launch = process.env.LC_LAUNCH_FILE
-  if (launch) await fs.writeFile(launch, app.url, { mode: 0o600 })
-  else console.log('Open privately on this laptop: ' + app.url)
+  if (launch) {
+    const tmp = launch + '.' + randomUUID() + '.tmp'
+    await fs.writeFile(tmp, app.url, { mode: 0o600, flag: 'wx' })
+    await fs.rename(tmp, launch)
+  } else console.log('Open privately on this laptop: ' + app.url)
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => app.close())
 }
