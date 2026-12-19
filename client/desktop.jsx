@@ -16,6 +16,7 @@ import {
   Wifi,
   LoaderCircle,
   ShieldCheck,
+  Info,
 } from 'lucide-react'
 import { api, bytes, date } from './common'
 
@@ -384,6 +385,127 @@ export function ConnectionArt({ live }) {
         <Smartphone />
       </span>
     </div>
+  )
+}
+
+const TOUR_STEPS = [
+  {
+    badge: 'Shared folders',
+    icon: FolderOpen,
+    title: 'Pick what your phone can see',
+    body: 'Foldway starts with your Home folder. Use Edit folders or Add folder or drive below to share specific folders or mounted drives. Key stores, SSH keys, and private app folders are always excluded.',
+  },
+  {
+    badge: 'Android · Browser',
+    icon: Wifi,
+    title: 'Connect privately over Tailscale',
+    body: 'Click Connect Android and sign in with your personal Tailscale account on both devices. Your computer serves files directly—no cloud storage or Foldway server in the middle. You can also switch to iPhone or browser mode.',
+  },
+  {
+    badge: '6-digit approval',
+    icon: ShieldCheck,
+    title: 'Approve phones & control access',
+    body: 'Check that the six-digit code matches on both screens before approving a phone. Every new phone starts read-only—enable uploads or file management separately per device under Paired devices.',
+  },
+  {
+    badge: 'Background & Trash',
+    icon: Laptop,
+    title: 'Keep sharing in the background',
+    body: 'Closing this window leaves Foldway running quietly while your computer is awake. Turn on Resume sharing at login to reconnect automatically, and open Trash in the header to restore or permanently delete items.',
+  },
+]
+
+export function DesktopTour({ open, close }) {
+  const [step, setStep] = useState(0)
+  const dialog = useRef()
+  useEffect(() => {
+    if (!open) return
+    setStep(0)
+    const el = dialog.current
+    if (el && !el.open) el.showModal()
+    const onKey = (e) => {
+      if (e.key === 'ArrowRight') setStep((s) => Math.min(TOUR_STEPS.length - 1, s + 1))
+      if (e.key === 'ArrowLeft') setStep((s) => Math.max(0, s - 1))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      if (el?.open) el.close()
+    }
+  }, [open])
+  if (!open) return null
+  const current = TOUR_STEPS[step]
+  const Icon = current.icon
+  const total = TOUR_STEPS.length
+  const last = step === total - 1
+  return (
+    <dialog
+      ref={dialog}
+      className="tourModal"
+      aria-labelledby="tourTitle"
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current) close()
+      }}
+    >
+      <div className="tourCard">
+        <div className="tourTop">
+          <span className="tourEyebrow">
+            QUICK TOUR · STEP {step + 1} OF {total}
+          </span>
+          <span className="tourBadge">
+            <Icon size={14} />
+            {current.badge}
+          </span>
+        </div>
+        <h2 id="tourTitle">{current.title}</h2>
+        <p>{current.body}</p>
+        <div className="tourDots" role="tablist" aria-label="Tour progress">
+          {TOUR_STEPS.map((s, i) => (
+            <button
+              key={s.badge}
+              type="button"
+              role="tab"
+              aria-selected={i === step}
+              aria-label={'Step ' + (i + 1) + ': ' + s.title}
+              className={'tourDot' + (i === step ? ' active' : '')}
+              onClick={() => setStep(i)}
+            />
+          ))}
+        </div>
+        <div className="tourNav">
+          <button type="button" className="tourSkip" onClick={close}>
+            Skip
+          </button>
+          <div className="tourBtns">
+            {step > 0 && (
+              <button type="button" className="light" onClick={() => setStep(step - 1)}>
+                Back
+              </button>
+            )}
+            <button
+              type="button"
+              className="primary"
+              onClick={() => (last ? close() : setStep(step + 1))}
+            >
+              {last ? 'Got it' : 'Next'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+export function GuideButton({ onClick }) {
+  return (
+    <button type="button" className="light" onClick={onClick}>
+      <Info />
+      Guide
+    </button>
   )
 }
 

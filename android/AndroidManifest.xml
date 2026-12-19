@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.laptopconnect"
-    android:versionCode="21" android:versionName="1.7.3-preview">
+    android:versionCode="22" android:versionName="1.7.4-preview">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -11,7 +11,6 @@
         android:networkSecurityConfig="@xml/network" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name="app.laptopconnect.TransferService" android:foregroundServiceType="dataSync" android:exported="false"/>
         <service android:name="app.laptopconnect.SyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
-        <provider android:name="app.laptopconnect.LocalFiles" android:authorities="app.laptopconnect.offline" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|uiMode">
             <intent-filter>

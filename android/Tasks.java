@@ -8,6 +8,7 @@ import android.os.*;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
+import android.webkit.MimeTypeMap;
 import org.json.*;
 import java.net.*;
 import java.io.*;
@@ -153,7 +154,7 @@ final class Tasks {
                     }
                 }
                 int kept=0;
-                for(JSONObject j:records(c,"j:"))if("Done".equals(j.optString("state"))&&!"Offline".equals(j.optString("kind"))&&++kept>150)
+                for(JSONObject j:records(c,"j:"))if("Done".equals(j.optString("state"))&&++kept>150)
                     db(c).edit().remove("j:"+j.optString("id")).apply();
             }catch(Exception ignored){}finally{current=null;working=false;done.run();}
         });
@@ -305,6 +306,12 @@ final class Tasks {
             public void close()throws IOException{try{super.close();}finally{h.disconnect();}}
         };
     }
+    static String mimeType(String name){
+        int dot=name.lastIndexOf('.');
+        if(dot<=0||dot==name.length()-1)return "application/octet-stream";
+        String t=MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot+1).toLowerCase(Locale.ROOT));
+        return t==null?"application/octet-stream":t;
+    }
     static void download(Context c,JSONObject j)throws Exception{
         String target=j.getString("target"),path=j.getString("path");
         File tmp=temp(c,j);
@@ -333,20 +340,16 @@ final class Tasks {
             }
         }
         check(c,j);
-        if("Offline".equals(j.getString("kind"))){
-            if(!tmp.renameTo(new File(c.getFilesDir(),j.getString("id")+".offline")))throw new IOException();
-        }else{
-            ContentResolver resolver=c.getContentResolver();
-            ContentValues values=new ContentValues();
-            values.put("_display_name",j.getString("name"));values.put("mime_type",LocalFiles.type(j.getString("name")));values.put("is_pending",1);
-            Uri dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
-            if(dest==null)throw new IOException();
-            try(InputStream in=new FileInputStream(tmp);OutputStream out=resolver.openOutputStream(dest)){
-                copy(c,j,in,out);
-            }catch(Exception e){resolver.delete(dest,null,null);throw e;}
-            values.clear();values.put("is_pending",0);
-            resolver.update(dest,values,null,null);tmp.delete();
-        }
+        ContentResolver resolver=c.getContentResolver();
+        ContentValues values=new ContentValues();
+        values.put("_display_name",j.getString("name"));values.put("mime_type",mimeType(j.getString("name")));values.put("is_pending",1);
+        Uri dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+        if(dest==null)throw new IOException();
+        try(InputStream in=new FileInputStream(tmp);OutputStream out=resolver.openOutputStream(dest)){
+            copy(c,j,in,out);
+        }catch(Exception e){resolver.delete(dest,null,null);throw e;}
+        values.clear();values.put("is_pending",0);
+        resolver.update(dest,values,null,null);tmp.delete();
     }
     static boolean wifi(Context c){
         ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);

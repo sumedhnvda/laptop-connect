@@ -1,4 +1,4 @@
-import { DeskSettings, ConnectionArt, DesktopTrash } from './desktop'
+import { DeskSettings, ConnectionArt, DesktopTrash, DesktopTour, GuideButton } from './desktop'
 import React, { useEffect, useState } from 'react'
 import {
   Smartphone,
@@ -54,6 +54,7 @@ export function Gate({ admin, error, pair }) {
           </details>
         )}
       </div>
+      <DesktopTour open={tour} close={closeTour} />
     </main>
   )
 }
@@ -150,6 +151,20 @@ export function Console() {
   const [selection, choose] = useState(null)
   const [install, showInstall] = useState(false)
   const [uploadGrant, grant] = useState(null)
+  const [tour, showTour] = useState(() => {
+    if (typeof navigator !== 'undefined' && navigator.webdriver) return false
+    try {
+      return localStorage.getItem('lc.desktopGuideSeen') !== '1'
+    } catch {
+      return false
+    }
+  })
+  function closeTour() {
+    showTour(false)
+    try {
+      localStorage.setItem('lc.desktopGuideSeen', '1')
+    } catch {}
+  }
   async function action(action, key) {
     lock(true)
     try {
@@ -288,6 +303,7 @@ export function Console() {
       <header>
         <Brand />
         <div className="deskActions">
+          <GuideButton onClick={() => showTour(true)} />
           <DesktopTrash key={JSON.stringify(roots)} />
           {phase !== 'off' && (
             <button
@@ -538,6 +554,7 @@ export function Console() {
           </span>
         </div>
       </section>
+      <DesktopTour open={tour} close={closeTour} />
     </main>
   )
 }

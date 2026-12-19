@@ -134,7 +134,7 @@ public final class MainActivity extends Activity {
             selected = TransferBridge.selectedLaptop(this);
             if(selected!=null && !selected.isEmpty()){
                 TransferBridge.enqueueDownload(this,selected,Uri.parse(url).getQueryParameter("path"),
-                    Uri.parse(url).getQueryParameter("path").replaceFirst("^.*/",""),false);
+                    Uri.parse(url).getQueryParameter("path").replaceFirst("^.*/",""));
                 download=null;
                 return;
             }

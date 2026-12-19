@@ -19,7 +19,6 @@ import {
   FolderInput,
   Pause,
   Play,
-  WifiOff,
   CircleAlert,
   Settings2,
   ArrowDownToLine,
@@ -31,7 +30,6 @@ const tasks = window.LibraryTasks
 const labels = {
   devices: 'Devices',
   jobs: 'Transfers',
-  offline: 'Offline files',
   sync: 'Backup & sync',
   storage: 'Laptop storage',
   duplicates: 'Find duplicates',
@@ -44,7 +42,6 @@ const labels = {
   relay: 'Copy to laptop',
 }
 const links = [
-  ['offline', WifiOff, 'Offline'],
   ['jobs', ArrowDownUp, 'Transfers'],
   ['sync', CloudUpload, 'Backup'],
 ]
@@ -113,25 +110,6 @@ export function QuickTools({ launch }) {
         </button>
       ))}
     </div>
-  )
-}
-export function OfflineAccess() {
-  const [active, set] = useState('')
-  if (!tasks) return null
-  return (
-    <>
-      <div className="wsQuick">
-        <button onClick={() => set('offline')}>
-          <WifiOff size={16} />
-          Offline files
-        </button>
-        <button onClick={() => set('jobs')}>
-          <ArrowDownUp size={16} />
-          Transfers
-        </button>
-      </div>
-      {active && <Workspace initial={active} close={() => set('')} />}
-    </>
   )
 }
 
@@ -218,7 +196,7 @@ export function Workspace({
     return () => el.close()
   }, [])
   useEffect(() => {
-    if (!tasks || !['jobs', 'offline', 'sync'].includes(tab)) return
+    if (!tasks || !['jobs', 'sync'].includes(tab)) return
     const poll = () => set(local())
     poll()
     const id = setInterval(poll, 1000)
@@ -228,7 +206,7 @@ export function Workspace({
     dialog.current.scrollTop = 0
     if (!status) return
     let live = true
-    if (!['offline', 'jobs'].includes(tab)) reload().catch((e) => live && warn(e.message))
+    if (tab !== 'jobs') reload().catch((e) => live && warn(e.message))
     if (tab === 'trash') run(async () => show((await call('trashList')).items))
     if (tab === 'search' || (tab === 'manage' && tasks && target && !selection.dir)) {
       const load = async () => {
@@ -330,8 +308,7 @@ export function Workspace({
       </div>
     </section>
   )
-  const saved = (j) => j.kind === 'Offline' && j.state === 'Done'
-  const entries = state.jobs.filter((j) => (tab === 'offline' ? j.kind === 'Offline' : !saved(j) && !j.rule))
+  const entries = state.jobs.filter((j) => !j.rule && j.kind !== 'Offline')
   const completed = entries.filter((j) => j.state === 'Done')
   const ongoing = entries.filter((j) => j.state !== 'Done')
   const backups = state.jobs.filter((j) => j.rule)
@@ -339,7 +316,7 @@ export function Workspace({
     const ids = completed.map((j) => j.id)
     ask({
       title: 'Clear transfer history?',
-      note: 'Only completed entries will disappear. Your files and offline copies will stay where they are.',
+      note: 'Only completed entries will disappear. Your saved files will stay where they are.',
       button: 'Clear history',
       yes: () => {
         const failed = ids.map((id) => tasks.command(id, 'remove')).some(Boolean)
@@ -362,9 +339,8 @@ export function Workspace({
     )
   function transfer(j) {
     const done = j.state === 'Done'
-    const download = j.kind === 'Download' || j.kind === 'Offline'
-    const direction =
-      j.kind === 'Offline' ? 'Saving offline' : download ? 'Download' : j.kind === 'Send' ? 'Copy' : 'Upload'
+    const download = j.kind === 'Download'
+    const direction = download ? 'Download' : j.kind === 'Send' ? 'Copy' : 'Upload'
     const device = peerName(j.target)
     const when = done
       ? new Date(j.finished || j.created).toLocaleDateString(undefined, {
@@ -563,45 +539,6 @@ export function Workspace({
                     )}
                     {partial && <p>Partial results. Open a folder to narrow the search.</p>}
                   </section>
-                ))}
-              </>
-            )}
-            {tab === 'offline' && (
-              <>
-                {!entries.length && (
-                  <div className="wsEmpty">
-                    <WifiOff />
-                    <b>No offline files yet</b>
-                    <p>
-                      Open a file’s ⋯ menu and choose Save offline. You can open it here even if your laptop
-                      is asleep.
-                    </p>
-                  </div>
-                )}
-                {ongoing.map(transfer)}
-                {completed.map((j) => (
-                  <div className="savedRow" key={j.id}>
-                    <Row
-                      name={j.name}
-                      desc={[peerName(j.target), j.size >= 0 ? bytes(j.size) : null]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      action={() => cmd(j, 'open')}
-                    />
-                    <IconBtn
-                      label={'Remove offline copy of ' + j.name}
-                      onClick={() =>
-                        ask({
-                          title: 'Remove offline copy?',
-                          note: j.name + ' will stay on your laptop.',
-                          button: 'Remove copy',
-                          yes: () => cmd(j, 'remove'),
-                        })
-                      }
-                    >
-                      <Trash2 size={17} />
-                    </IconBtn>
-                  </div>
                 ))}
               </>
             )}

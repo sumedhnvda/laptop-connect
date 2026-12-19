@@ -592,7 +592,7 @@
               >Send files both ways
             </summary>
             <p>
-              Upload from the Android Share menu, download originals or save offline copies, and pause or
+              Upload from the Android Share menu, download originals straight to Downloads, and pause or
               resume background transfers.
             </p>
           </details>
@@ -802,7 +802,7 @@
         </div>
       </section>
       <section class="wrap" id="download">
-        <div class="eyebrow">Version 1.7.3 · Open source</div>
+        <div class="eyebrow">Version 1.7.4 · Open source</div>
         <h2>Get <em>Foldway.</em></h2>
         <p>
           Install the Android app and a Linux companion, or browse the source on
@@ -830,7 +830,7 @@
             </svg>
             <h3>Android</h3>
             <p>Android 8+ · ARM64</p>
-            <a class="btn green" id="apk" download href="downloads/Foldway-1.7.3.apk">
+            <a class="btn green" id="apk" download href="downloads/Foldway-1.7.4.apk">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -878,7 +878,7 @@
             </svg>
             <h3>Linux desktop</h3>
             <p>Ubuntu, Debian, Fedora, Arch, openSUSE · x86-64</p>
-            <a class="btn dark" download href="downloads/Foldway-1.7.3-source.tar.gz"
+            <a class="btn dark" download href="downloads/Foldway-1.7.4-source.tar.gz"
               ><svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -927,7 +927,7 @@ sudo apt update && sudo apt install -y nodejs npm python3 curl zenity</pre>
               </div>
               <div class="codebox">
                 <pre id="distroInstall">
-tar -xzf Foldway-1.7.3-source.tar.gz && cd Foldway && ./install.sh</pre>
+tar -xzf Foldway-1.7.4-source.tar.gz && cd Foldway && ./install.sh</pre>
                 <button
                   type="button"
                   class="copybtn"
@@ -960,7 +960,7 @@ tar -xzf Foldway-1.7.3-source.tar.gz && cd Foldway && ./install.sh</pre>
             </svg>
             <h3>Linux CLI</h3>
             <p>Headless servers &amp; VMs · x86-64</p>
-            <a class="btn dark" download href="downloads/Foldway-CLI-1.7.3-linux-x86_64.tar.gz"
+            <a class="btn dark" download href="downloads/Foldway-CLI-1.7.4-linux-x86_64.tar.gz"
               ><svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -984,7 +984,7 @@ tar -xzf Foldway-1.7.3-source.tar.gz && cd Foldway && ./install.sh</pre>
               <p>Requires glibc, Node.js 22.14+, and Python 3. Extract and share a folder:</p>
               <div class="codebox">
                 <pre id="cliInstall">
-tar -xzf Foldway-CLI-1.7.3-linux-x86_64.tar.gz && cd Foldway-CLI-1.7.3-linux-x86_64 && ./foldway-cli serve --folder ~/Shared</pre>
+tar -xzf Foldway-CLI-1.7.4-linux-x86_64.tar.gz && cd Foldway-CLI-1.7.4-linux-x86_64 && ./foldway-cli serve --folder ~/Shared</pre>
                 <button type="button" class="copybtn" data-copy="cliInstall" aria-label="Copy CLI command">
                   Copy
                 </button>
@@ -1010,8 +1010,8 @@ tar -xzf Foldway-CLI-1.7.3-linux-x86_64.tar.gz && cd Foldway-CLI-1.7.3-linux-x86
           <details>
             <summary>Where are my files stored?</summary>
             <p>
-              Your originals stay on Linux. Saving offline or downloading puts a copy on your phone. Android
-              backups copy files to your chosen Linux folder.
+              Your originals stay on Linux. Downloading puts a copy in your phone’s Downloads folder, and
+              Android backups copy files to your chosen Linux folder.
             </p>
           </details>
           <details>

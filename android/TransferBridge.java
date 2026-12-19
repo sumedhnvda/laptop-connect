@@ -29,26 +29,22 @@ final class TransferBridge {
     }
     @JavascriptInterface public String command(String id,String op){
         try{
-            if("open".equals(op)){
-                Uri u=Uri.parse("content://"+a.getPackageName()+".offline/"+id);
-                a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u,LocalFiles.type(Tasks.title(a,id)))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-            } else if("scan".equals(op)){
+            if("scan".equals(op)){
                 Tasks.db(a).edit().putBoolean("scan",true).apply();
                 TransferService.kick(a);
             } else Tasks.command(a,id,op);
             return "";
-        }catch(Exception e){return "open".equals(op)?"Install a viewer for this file type.":"Try again with the app open.";}
+        }catch(Exception e){return "Try again with the app open.";}
     }
-    static void enqueueDownload(Context c,String target,String path,String name,boolean offline){
+    static void enqueueDownload(Context c,String target,String path,String name){
         try {
-            Tasks.add(c,Tasks.task(offline||Build.VERSION.SDK_INT<29?"Offline":"Download",target,path,Incoming.sanitizeName(name)));
+            Tasks.add(c,Tasks.task("Download",target,path,Incoming.sanitizeName(name)));
             TransferService.kick(c);
-            Toast.makeText(c,offline||Build.VERSION.SDK_INT<29?"Saving to Offline files":"Download queued",Toast.LENGTH_SHORT).show();
+            Toast.makeText(c,"Download queued",Toast.LENGTH_SHORT).show();
         }catch(Exception e){Toast.makeText(c,"Could not start download",Toast.LENGTH_SHORT).show();}
     }
-    @JavascriptInterface public void download(String target,String path,String name,boolean offline){
-        a.runOnUiThread(()->enqueueDownload(a,target,path,name,offline));
+    @JavascriptInterface public void download(String target,String path,String name){
+        a.runOnUiThread(()->enqueueDownload(a,target,path,name));
     }
     @JavascriptInterface public boolean copy(String from,String path,String name,String target,String folder,String grant){
         try{

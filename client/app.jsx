@@ -853,17 +853,6 @@ function Browser({ status, changeLaptop, choose }) {
               Download original
             </a>
           )}
-          {!sheet.dir && window.LibraryTasks && (
-            <button
-              onClick={() => {
-                window.LibraryTasks.download(scope, sheet.path, sheet.name, true)
-                launch('offline')
-              }}
-            >
-              <ArrowDownToLine />
-              Save offline
-            </button>
-          )}
           {permission !== undefined && (
             <>
               {sheet.path.includes('/') && (

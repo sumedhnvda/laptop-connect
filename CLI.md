@@ -7,8 +7,8 @@ This preview uses the same Android app as the desktop. Run it as an ordinary Lin
 Use Linux x86-64 with glibc, Node.js 22.14 or newer, and Python 3 for atomic moves. FFmpeg and FFprobe are optional for converted video playback. Keep the extracted folder in place while the user service is installed.
 
 ```sh
-tar -xzf Foldway-CLI-1.7.3-linux-x86_64.tar.gz
-cd Foldway-CLI-1.7.3-linux-x86_64
+tar -xzf Foldway-CLI-1.7.4-linux-x86_64.tar.gz
+cd Foldway-CLI-1.7.4-linux-x86_64
 mkdir -p "$HOME/.local/bin" "$HOME/Shared"
 ln -s "$PWD/foldway-cli" "$HOME/.local/bin/foldway-cli"
 ./foldway-cli serve --name Media --folder "$HOME/Shared"

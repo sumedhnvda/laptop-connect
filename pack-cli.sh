@@ -8,7 +8,7 @@ test -x bin/private-connect && test -s dist/app.js
 mkdir -p .artifacts
 tmp="$(mktemp -d .artifacts/server.XXXXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
-name="Foldway-CLI-1.7.3-linux-$arch"
+name="Foldway-CLI-1.7.4-linux-$arch"
 out="$tmp/$name"
 mkdir -p "$out/bin"
 cp -r dist cli.mjs drive.mjs desktop.mjs pairing.mjs server.mjs files.mjs media.mjs package-lock.json CLI.md "$out/"

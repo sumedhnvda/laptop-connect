@@ -1,4 +1,3 @@
-import { OfflineAccess } from './workspace'
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight, Laptop, LoaderCircle, LockKeyhole, RefreshCw } from 'lucide-react'
 import { Brand, Loading, api } from './common'
@@ -223,13 +222,7 @@ export function Phone({ Browser, web = false }) {
         }}
       />
     )
-  if (!network && !problem)
-    return (
-      <>
-        <OfflineAccess />
-        <Loading />
-      </>
-    )
+  if (!network && !problem) return <Loading />
   function instructions() {
     if (finished) return ['You’re connected', 'Opening your files…']
     if (pending)
@@ -263,7 +256,6 @@ export function Phone({ Browser, web = false }) {
   return (
     <main className="phoneSetup">
       <Brand />
-      {!web && <OfflineAccess />}
       <div className="art">
         {pending ? (
           <div className="match">
